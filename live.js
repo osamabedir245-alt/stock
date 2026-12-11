@@ -51,11 +51,10 @@ Object.assign(V, {
     const rows = [...list].sort((a, b) => rank(a) - rank(b) || (LIVE.f[b]?.vr ?? 0) - (LIVE.f[a]?.vr ?? 0)).map(s => ({ go: 'pair-' + s.toLowerCase(), cells: [
       sym(s), price(LIVE.tick[s]?.p), change(s), scanSt(s), signed(LIVE.f[s]?.mv, 2),
       LIVE.f[s]?.vr == null ? '—' : num('×' + LIVE.f[s].vr.toFixed(2)), qSt(LIVE.q[s]?.['15m'])] }));
-    return `${head}${msg(S)}<div class="hero">
-        <div class="slab"><div><div class="big">${num(n('candidate'))}</div><p>Candidate الآن: تستحق التحليل العميق، وليست إشارة شراء</p></div>
-          <div>${kv('Not Ready', num(n('notready')))}${kv('Unavailable', num(n('unavailable')))}${kv('آخر تحديث', clock(LIVE.updated))}</div></div>
+    return `${head}${msg(S)}
+        <div class="slab strip"><div><div class="big">${num(n('candidate'))}</div><p>Candidate الآن: تستحق التحليل العميق، وليست إشارة شراء</p></div>
+          <div class="kvs">${kv('Not Ready', num(n('notready')))}${kv('Unavailable', num(n('unavailable')))}${kv('آخر تحديث', clock(LIVE.updated))}</div></div>
         ${table('stack', ['العملة', 'السعر', '24 ساعة', 'Fast Scan', `الحركة ${num(S.P.nMove * 15 / 60)}س`, 'نسبة الحجم', 'بيانات 15m'], rows, '')}
-      </div>
       <p class="muted" style="margin-top:14px">الحدود المستخدمة تجريبية ويمكنك تعديلها من <a href="#prefs">الإعدادات</a>. التحليل العميق والـ100 نقطة لا يعملان على البيانات الحقيقية حتى تكتمل معادلاتهما.</p>`;
   },
 

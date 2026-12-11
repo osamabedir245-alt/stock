@@ -6,7 +6,7 @@
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:130px}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Manrope","IBM Plex Sans Arabic",system-ui,sans-serif;overflow-x:clip}
-.wrap{max-width:1240px;margin-inline:auto;padding-inline:max(16px,4vw)}
+.wrap{max-width:1560px;margin-inline:auto;padding-inline:max(16px,4vw)}
 .scroll{overflow-x:auto}
 
 .top{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
@@ -35,6 +35,9 @@ p{margin:0 0 12px}
 .slab p{margin:0;font-size:18px;font-weight:500}
 .slab .kv{border-color:rgba(16,20,24,.18)}
 .slab .kv span{color:#3b424a}
+.slab.strip{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px 48px;margin:20px 0 18px}
+.slab.strip .big{font-size:clamp(56px,7vw,88px)}
+.slab.strip .kvs{flex:0 1 360px;min-width:min(100%,240px)}
 
 .box{border:1px solid var(--line);border-radius:16px;overflow:hidden}
 .tw{overflow-x:auto}
@@ -96,6 +99,7 @@ label.sw:last-child{border-bottom:0}
 .foot{padding-block:22px 40px;border-top:1px solid var(--line);color:var(--slate);font-size:14px}
 .foot p{max-width:80ch;margin:0}
 
+@media(max-width:1100px){th,td{padding:12px 10px}}
 @media(max-width:600px){
   table{font-size:14px}
   .stack thead{display:none}
