@@ -45,6 +45,7 @@
     catch { LIVE.saveErr = true; }
     // السجل الدائم يقارن الحالة بما عنده ويكتب الفرق؛ تعطّله لا يعطّل الموقع.
     try { DB.sync(S); } catch (e) { console.error(e); }
+    try { if (typeof RM !== 'undefined') RM.sync(S); } catch (e) { console.error(e); }   // خادم السجل الاختياري (remote.js): يدفع تغييرات قوائمك ومعلماتك إن رُبط
   };
   // نسخة المعلمات الحالية (تُوسَم بها سجلات الفحص والتحليل)؛ بلا سجل دائم تبقى فارغة.
   const psid = () => { try { return DB.ps(S.P); } catch { return undefined; } };
@@ -56,12 +57,13 @@
   const need = tf => tf === '15m' ? BN.need15(S.P) : NEED[tf];
   const EV = [];   // أحداث Fast Scan التي تصير تنبيهات (Candidate جديدة لمفضلتك أو صفقاتك)
 
+  const rmBadge = () => { try { return typeof RM !== 'undefined' ? RM.badge() : ''; } catch { return ''; } };
   const dbWarn = () => { try { const p = DB.problem(); return p ? `<span class="dn"><b>${esc(p)}</b></span>` : ''; } catch { return ''; } };
 
   function header() {
     const B = { idle: 'لم يبدأ', connecting: 'جارٍ الاتصال', ok: 'متصل', down: 'غير متصل' }, un = AL.unread(S);
     bar.innerHTML = `<span>Binance: <b>${B[LIVE.status]}</b></span><span>آخر تحديث: <b>${clock(LIVE.updated)}</b></span><span>السعر اللحظي: <b>${clock(LIVE.px)}</b></span>
-      <span>الإنترنت: <b>${navigator.onLine ? 'متصل' : 'غير متصل'}</b></span>${LIVE.saveErr ? '<span class="dn"><b>تعذر الحفظ: امتلأت مساحة المتصفح، نزّل نسخة احتياطية</b></span>' : ''}${dbWarn()}`;
+      <span>الإنترنت: <b>${navigator.onLine ? 'متصل' : 'غير متصل'}</b></span>${LIVE.saveErr ? '<span class="dn"><b>تعذر الحفظ: امتلأت مساحة المتصفح، نزّل نسخة احتياطية</b></span>' : ''}${dbWarn()}${rmBadge()}`;
     document.title = (un ? `(${un}) ` : '') + 'تحليل ومراقبة العملات';
     const bd = document.getElementById('nav-bd');
     if (bd) { bd.textContent = un || ''; bd.hidden = !un; }
@@ -351,4 +353,7 @@
   refresh();
   // السجل الدائم يفتح بعد أول رسم حتى لا يؤخر الصفحة؛ ما فات كتابته قبل إغلاقها السابق يُكتب عند الفتح.
   DB.init(S).then(paint, e => console.error(e));
+  if (typeof RM !== 'undefined') { RM.on(header); RM.init(); }
+  // الخادم الاختياري (مجلد server) يشغّل هذا الملف نفسه بلا واجهة ويأخذ هذه المقابض ليضبط القوائم والمعلمات ويقود التحديث؛ في المتصفح HOST غير معرّف فلا يحدث شيء.
+  if (typeof HOST !== 'undefined') HOST.attach({ S, save, refresh, evaluate, approved, EV, busy: () => busy });
 }

@@ -125,6 +125,8 @@ button.star{min-height:32px;min-width:32px;padding:0 6px;border:0;background:non
 button.star:hover{color:var(--ink);border:0}
 button.star[aria-pressed=true]{background:none;color:#d99a00;border:0}
 button:disabled{opacity:.5;cursor:default}
+a.btn{display:inline-flex;align-items:center;min-height:44px;padding:8px 16px;border-radius:12px;border:1px solid var(--line);background:var(--bg);font-weight:500;color:var(--ink);text-decoration:none}
+a.btn:hover{border-color:var(--ink)}
 .bd{display:inline-block;min-width:20px;padding:0 6px;margin-inline-start:6px;border-radius:99px;background:var(--r);color:#fff;font-size:12px;line-height:20px;text-align:center}
 .bd[hidden]{display:none}
 

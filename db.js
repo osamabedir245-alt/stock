@@ -3,7 +3,8 @@
 // الشموع الخام لا تُخزَّن: Binance تعيدها عند الطلب، وأي طبقة مشتقة منها يمكن إعادة بنائها (المواصفات الفنية §2 و§6).
 // localStorage يبقى حالة العمل السريعة (بسقوف)، وهذا السجل طويل بلا سقف، عدا الفحوص والتحليلات والتنبيهات (سياسة احتفاظ تجريبية).
 // السجلات المنظومية تُضاف ولا تُعدَّل: إعادة إضافة سجل موجود تُهمَل. الدورة اليومية ودفتر صفقاتك يُكتبان فوق نفسيهما لأنهما يتغيران.
-// لا يُسجَّل شيء والصفحة مغلقة؛ التسجيل المستمر يحتاج برنامجًا على خادم، وهذا غير مبني.
+// لا يُسجَّل شيء في المتصفح والصفحة مغلقة. التسجيل المستمر يتولاه الخادم الاختياري (مجلد server، Docker + PostgreSQL):
+// يشغّل هذا الملف نفسه بخلفية PostgreSQL تنفّذ واجهة الخلفية نفسها (open, batch, all, keys, byIndex, count, edge, before)، فتتطابق السجلات.
 const DB = (() => {
   const NAME = 'spot-history', DBV = 2;   // 2: مخزنان جديدان (جودة البيانات، وسجل حالة السوق). الترقية تضيفهما ولا تمس ما سبق.
   const KEEP = { scans: 365, analyses: 365, alerts: 365, quality: 365 };   // أيام الاحتفاظ (تجريبية). ما عداها بلا حد.
@@ -251,7 +252,8 @@ const DB = (() => {
     for (const n of Object.keys(known)) known[n] = new Set(await backend.keys(n));
     dec.clear(); decAt.clear(); psKnown.clear(); tradeSig.clear();
     for (const r of (await backend.all('decisions')).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1))) { dec.set(r.s, r.to); decAt.set(r.s, r.at); }
-    for (const r of await backend.all('paramsets')) psKnown.set(r.id, JSON.stringify({ P: r.P, scan: r.scan, deep: r.deep, prov: r.prov }));
+    // مفاتيح P تُرتَّب قبل المقارنة: بعض الخلفيات (PostgreSQL jsonb) تُعيد المفاتيح بترتيب غير الذي كُتبت به، ولا يجوز أن يُحسب ذلك تصادمًا فتُنشأ نسخة معلمات جديدة كاذبة.
+    for (const r of await backend.all('paramsets')) psKnown.set(r.id, JSON.stringify({ P: Object.fromEntries(Object.keys(r.P || {}).sort().map(k => [k, r.P[k]])), scan: r.scan, deep: r.deep, prov: r.prov }));
     for (const r of await backend.all('trades')) tradeSig.set(r.id, '');   // موجودة في القاعدة ومحتواها غير معروف: تُكتب من جديد أو تُحذف إن غابت من دفترك
     cycSig = '';
   }
@@ -311,6 +313,8 @@ const DB = (() => {
     await loadKnown();
   }
   function resume(S) { locked = false; if (S && ready) sync(S, { full: true }); }
+  // بعد أن يُكتب في القاعدة سجل من خارج هذا الكائن (استيراد سجل على الخادم) نعيد قراءة ما هو معروف حتى لا يُكرَّر ولا يُحكم على قرار قديم.
+  async function reload() { await flushNow(); await loadKnown(); }
 
   async function wipe() {
     locked = true; queue = []; ready = false;
@@ -338,6 +342,6 @@ const DB = (() => {
   const persist = async () => { try { return await navigator.storage.persist(); } catch { return false; } };
   const problem = () => st.err ? 'تعذر حفظ السجل الدائم' : st.mode === 'memory' ? 'السجل الدائم غير متاح في هذا المتصفح' : '';
 
-  return { init, sync, ps, hint: h => { hintv = h; }, flush: flushNow, dump, restore, resume, wipe, prune, coin, info, persist, problem,
+  return { init, sync, ps, hint: h => { hintv = h; }, flush: flushNow, dump, restore, resume, reload, wipe, prune, coin, info, persist, problem,
     STORES, HIST, KEEP, mem: memBackend, ready: () => ready, pending: () => queue.length, state: () => ({ ...st, dropped, created }) };
 })();

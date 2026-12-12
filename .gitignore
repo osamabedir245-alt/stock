@@ -1,0 +1,5 @@
+# أسرار وتبعيات: لا تُرفع أبدًا
+.env
+.env.*
+!.env.example
+node_modules/

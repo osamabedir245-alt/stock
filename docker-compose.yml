@@ -1,0 +1,47 @@
+# خادم السجل الدائم لموقع مراقبة Spot: PostgreSQL + خدمة Node تقدّم الموقع وتجمع البيانات.
+# التشغيل:  node server/make-env.js   (مرة واحدة: ينشئ .env بكلمة مرور عشوائية للقاعدة دون طباعتها)
+#           docker compose up -d --build
+# الموقع بعدها على http://localhost:8766 (من جهازك فقط). لا يُنشر منفذ قاعدة البيانات أصلًا: الخدمة وحدها تصل إليها عبر الشبكة الداخلية.
+name: spot-monitor
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: spot
+      POSTGRES_USER: spot
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?لا يوجد ملف .env، شغّل node server/make-env.js أولًا}"
+    volumes:
+      - spot_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U spot -d spot"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [internal]
+
+  app:
+    build: .
+    image: spot-monitor-app:local
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://spot:${DB_PASSWORD}@db:5432/spot
+      HOST: 0.0.0.0
+      PORT: "8766"
+      RETAIN_DAYS: ${RETAIN_DAYS:-0}         # 0 = بلا حد (الخادم للتاريخ الطويل)
+      API_TOKEN: ${API_TOKEN:-}              # اختياري: إن وُضع يشترط الواجهة كلها (عدا /api/health) رمزًا
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}      # أسماء مضيفين إضافية مسموحة (للوصول من جهاز آخر لاحقًا، ومعها API_TOKEN)
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8766}:8766"   # من جهازك فقط
+    networks: [internal]
+
+volumes:
+  spot_pgdata:
+
+networks:
+  internal:

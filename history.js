@@ -31,7 +31,7 @@ const HV = (() => {
     const sets = i.sets.map((s, k) => ({ cells: [day(s.at), `<span class="n">${esc(s.id.slice(3, 9))}</span>`, esc(diff(i.sets[k - 1], s))] }));
     return `<h3>السجل الدائم</h3>
       <p>قاعدة بيانات داخل هذا المتصفح (IndexedDB) تحفظ ما لا يمكن جلبه من Binance لاحقًا: قراراتك بتواريخها، ونسخ المعلمات، وما قاله النظام وقت قاله، والإشارات كما صدرت ونتائجها، وصفقاتك.
-      الشموع نفسها لا تُخزَّن لأن Binance تعيدها عند الطلب. لا يُسجَّل شيء والصفحة مغلقة. وتُفتح سجلات كل عملة من صفحتها.</p>${warn}
+      الشموع نفسها لا تُخزَّن لأن Binance تعيدها عند الطلب. لا يُسجَّل شيء في المتصفح والصفحة مغلقة؛ للتسجيل المستمر يوجد خادم السجل الاختياري أدناه. وتُفتح سجلات كل عملة من صفحتها.</p>${warn}
       <div class="kvs2">${kv('قراراتك', num(c.decisions))}${kv('انتقالات Fast Scan', num(c.scans))}${kv('انتقالات التحليل العميق', num(c.analyses))}${kv('الإشارات', num(c.signals))}${kv('نتائج الإشارات', num(c.outcomes))}
         ${kv('الدورات اليومية', num(c.cycles))}${kv('صفقاتك', num(c.trades))}${kv('التنبيهات', num(c.alerts))}${kv('نسخ المعلمات', num(c.paramsets))}
         ${kv('تغيرات جودة البيانات', num(c.quality ?? 0))}${kv('تغيرات حالة السوق', num(c.market ?? 0))}
@@ -80,18 +80,22 @@ const HV = (() => {
     if (view.querySelector('[data-dbcard]')) refreshCard();
     const el = view.querySelector('[data-hist]');
     if (!el) return;
-    DB.coin(el.dataset.hist).then(h => { if (el.isConnected) el.innerHTML = body(el.dataset.hist, h); },
-      e => { if (el.isConnected) el.innerHTML = `<p class="note" role="alert">تعذرت قراءة السجل الدائم الآن: ${esc(e?.message || e)}. جرّب بعد قليل.</p>`; });
+    const s = el.dataset.hist, rm = typeof RM !== 'undefined';
+    const show = (h, from, note) => { if (!el.isConnected) return; try { el.innerHTML = (rm ? RM.bar(from, note) : '') + body(s, h); } catch (e) { fail(e); } };   // سجل بحقول غير متوقعة لا يعطّل الصفحة
+    const fail = e => { if (el.isConnected) el.innerHTML = `<p class="note" role="alert">تعذرت قراءة السجل الدائم الآن: ${esc(e?.message || e)}. جرّب بعد قليل.</p>`; };
+    // مصدر السجل: الخادم إن كان هذا المتصفح مرتبطًا به وقد اخترته، وإلا هذا المتصفح. إن تعذر الخادم نعرض سجل المتصفح مع بيان ذلك.
+    if (rm && RM.useServer()) RM.coin(s).then(h => show(h, 'server'), () => DB.coin(s).then(h => show(h, 'local', 'تعذر الوصول إلى الخادم الآن، فهذا سجل المتصفح.'), fail));
+    else DB.coin(s).then(h => show(h, 'local'), fail);
   });
 
-  return { cached, refreshCard, SYMRE, card, body, diff };
+  return { cached, refreshCard, SYMRE, card, body, diff, bytes };
 })();
 
 Object.assign(V, {
   hist(S, s) {
     if (!HV.SYMRE.test(s)) return '<a class="back" href="#home">→ كل العملات</a><h1>رمز غير صالح</h1>';
     return `<a class="back" href="#pair-${s.toLowerCase()}">→ ${esc(s)}/USDT</a><h1>السجل الدائم · ${sym(s)}</h1>
-      <p class="lead">كل ما سجّله الموقع عن هذه العملة منذ بدأ السجل: قراراتك، وانتقالات Fast Scan والتحليل العميق، والإشارات ونتائجها، وصفقاتك، وتغيرات جودة بياناتها. يُسجَّل والصفحة مفتوحة فقط، وهو بلا سقف عدد.</p>
+      <p class="lead">كل ما سجّله الموقع عن هذه العملة منذ بدأ السجل: قراراتك، وانتقالات Fast Scan والتحليل العميق، والإشارات ونتائجها، وصفقاتك، وتغيرات جودة بياناتها. يُسجَّل في المتصفح والصفحة مفتوحة فقط (وخادم السجل الاختياري يسجّل باستمرار)، وهو بلا سقف عدد.</p>
       <div data-hist="${esc(s)}"><p class="muted">جارٍ قراءة السجل…</p></div>`;
   },
 });

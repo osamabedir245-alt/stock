@@ -1,0 +1,17 @@
+{
+  "name": "spot-monitor-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "جامع بيانات وقاعدة السجل الدائم لموقع مراقبة Spot: يقرأ بيانات Binance العامة فقط، بلا مفاتيح تداول ولا أوامر.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}
