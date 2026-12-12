@@ -7,6 +7,7 @@
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { createEngine, scripts, storesOf, SYM } = require('./host');
 const { createPgStore, createMemStore, clamp } = require('./store');
+const { createNotifier } = require('./notify');
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8' };
 const LOCAL = new Set(['localhost', '127.0.0.1', '::1']);
@@ -20,7 +21,7 @@ const fail = (code, msg, extra) => Object.assign(new Error(msg), { code, extra }
 const hostOf = h => { h = String(h || '').toLowerCase(); return h.startsWith('[') ? h.slice(1, h.indexOf(']')) : h.replace(/:\d+$/, ''); };
 const originHost = o => { try { return new URL(o).hostname.replace(/^\[|\]$/g, '').toLowerCase(); } catch { return null; } };
 
-async function createApp({ engine, store, siteDir, token = '', hosts = [], origins = [], log = () => {} }) {
+async function createApp({ engine, store, siteDir, token = '', hosts = [], origins = [], log = () => {}, notifier = null }) {
   const okHosts = new Set([...LOCAL, ...hosts]), okOrigins = new Set([...LOCAL, ...origins]);
   const files = new Set(['index.html', 'styles.css', ...scripts(siteDir, true)]);   // ما يُقدَّم ساكنًا: لا شيء غيره (لا server ولا tests ولا .git)
   let link = null;
@@ -52,7 +53,7 @@ async function createApp({ engine, store, siteDir, token = '', hosts = [], origi
     if (m === 'GET' && p === '/api/health') return send(res, 200, { ok: true, app: 'spot-server', v: 1, db: await dbOk() });
     if (token && !same((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), token)) throw fail(401, 'يلزم رمز الوصول');
 
-    if (m === 'GET' && p === '/api/status') { await engine.ready; return send(res, 200, { app: 'spot-server', v: 1, linked: !!link, linkedAt: link?.at ?? null, store: store.kind, ...engine.status() }); }
+    if (m === 'GET' && p === '/api/status') { await engine.ready; return send(res, 200, { app: 'spot-server', v: 1, linked: !!link, linkedAt: link?.at ?? null, store: store.kind, ...engine.status(), notify: notifier ? notifier.status() : { on: false } }); }
     if (m === 'GET' && p === '/api/info') return send(res, 200, await engine.info());
     let mt;
     if (m === 'GET' && (mt = /^\/api\/coin\/([A-Za-z0-9]{1,20})$/.exec(p))) return send(res, 200, await engine.coin(mt[1].toUpperCase()));
@@ -80,6 +81,14 @@ async function createApp({ engine, store, siteDir, token = '', hosts = [], origi
       await store.kvPut('link', JSON.stringify(link));
       log(`رُبط الخادم بمتصفح (المعتمدة: ${r.approved}، السجلات المستوردة: ${Object.values(imported).reduce((a, b) => a + b, 0)})`);
       return send(res, 200, { ok: true, linkId: link.id, linkedAt: link.at, approved: r.approved, imported });
+    }
+    // إشعار تجريبي ثابت النص إلى هاتفك. إن كان الخادم مرتبطًا فيلزم رمز الربط كتعديل القوائم.
+    if (m === 'POST' && p === '/api/notify/test') {
+      await jsonBody(req, res, MAX.small);
+      if (!notifier) throw fail(409, 'الإشعارات غير مفعّلة في الخادم (NTFY_TOPIC غير مضبوط)');
+      if (link && !same(req.headers['x-link'] || '', link.id)) throw fail(403, 'الخادم مرتبط بمتصفح آخر', { linkedAt: link.at });
+      try { await notifier.test(); } catch (e) { throw fail(e.code === 429 ? 429 : 502, e.message); }
+      return send(res, 200, { ok: true });
     }
     if (m === 'PUT' && p === '/api/config') {
       const b = await jsonBody(req, res, MAX.small * 4);
@@ -140,16 +149,23 @@ async function main(env = process.env) {
     log('اتصلت قاعدة PostgreSQL وجُهّز المخطط.');
   }
   const engine = await createEngine({ siteDir: cfg.siteDir, store, log, retainDays: cfg.retain, onFatal: e => { log('خطأ قاتل:', e.message); process.exit(1); } });
-  const app = await createApp({ engine, store, siteDir: cfg.siteDir, token: cfg.token, hosts: cfg.hosts, origins: cfg.origins, log });
+  let notifier = null;
+  if (env.NTFY_TOPIC) {
+    try { notifier = createNotifier({ engine, topic: env.NTFY_TOPIC, url: env.NTFY_URL, kinds: csv(env.NTFY_KINDS), log }); }
+    catch (e) { console.error('إعداد الإشعارات غير صالح:', e.message); process.exit(1); }
+  }
+  const app = await createApp({ engine, store, siteDir: cfg.siteDir, token: cfg.token, hosts: cfg.hosts, origins: cfg.origins, log, notifier });
   await new Promise((ok, no) => { app.server.once('error', no); app.server.listen(cfg.port, cfg.host, ok); });
   log(`الخادم يعمل على http://${cfg.host}:${app.server.address().port} (${store.kind}${cfg.token ? '، برمز وصول' : ''})`);
 
+  if (notifier) { notifier.start().catch(e => log('تعذر بدء الإشعارات:', e?.message || e)); log(`إشعارات الهاتف عبر ntfy مفعّلة (الأنواع: ${notifier.status().kinds.join('، ')})`); }
   const beat = setInterval(() => { try { const s = engine.status(); log(`نبضة: ${s.approved} عملة معتمدة، Binance ${s.binance.status}، إشارات نشطة ${s.signals.active}، بانتظار الكتابة ${s.pending}`); } catch {} }, 10 * 60e3);
   beat.unref();
   let closing = false;
   const stop = async sig => {
     if (closing) return; closing = true;
     log(`إيقاف (${sig})…`);
+    notifier?.stop();
     app.server.close(); app.server.closeAllConnections?.();
     try { await engine.stop(); await store.close(); } catch (e) { log('خطأ عند الإيقاف:', e.message); }
     process.exit(0);

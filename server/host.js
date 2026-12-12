@@ -206,6 +206,8 @@ async function createEngine({ siteDir, store, fetch: fx = globalThis.fetch, log 
     },
     async exportDoc() { await ready; return run('(async S => BK.doc(S, await DB.dump()))', 'host-export')(handles.S).then(String); },
     status() { return { ...JSON.parse(probe(handles.S)), startedAt, now: Date.now() }; },
+    // آخر تنبيهات المحرك (الأحدث أولًا) لوحدة الإشعارات: حقول مختصرة فقط.
+    alerts() { return JSON.parse(run('(S => JSON.stringify((S.alog || []).slice(0, 60).map(a => ({ id: a.id, k: a.k, s: a.s, at: a.at, text: a.text }))))', 'host-alerts')(handles.S)); },
 
     async stop() {
       if (stopped) return;

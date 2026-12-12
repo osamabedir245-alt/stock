@@ -109,6 +109,21 @@ const RM = (() => {
     changed();
   }
 
+  // إشعار تجريبي ثابت النص إلى هاتفك (يلزم رمز الربط). لا يحمل أي بيانات من حسابك.
+  async function notifyTest() {
+    if (!mineLinked() || st.testing) return;
+    st.testing = true; st.msg = 'جارٍ إرسال الإشعار التجريبي…'; changed();
+    try {
+      const r = await call(st.base, 'POST', '/api/notify/test', {}, { headers: { 'X-Link': cfg.link }, ms: 20000 });
+      st.msg = r.status === 200 ? 'أُرسل إشعار تجريبي. إن لم يصل إلى هاتفك خلال ثوانٍ فتحقق من اشتراكك في القناة نفسها في تطبيق ntfy.'
+        : r.status === 409 ? 'الإشعارات غير مفعّلة في الخادم (لم يُضبط NTFY_TOPIC في ملف .env).'
+        : r.status === 429 ? 'انتظر بضع ثوانٍ ثم أعد المحاولة.'
+        : r.status === 403 ? 'الخادم مرتبط الآن بمتصفح آخر.'
+        : 'تعذر إرسال الإشعار: ' + String(r.j?.error || 'HTTP ' + r.status).slice(0, 120);
+    } catch { st.msg = 'تعذر الاتصال بالخادم.'; }
+    st.testing = false; changed();
+  }
+
   function setUrl(v) {
     let url = '';
     if (v) {
@@ -143,6 +158,7 @@ const RM = (() => {
       ${i ? `${kv('انتقالات Fast Scan', num(c.scans ?? 0))}${kv('انتقالات التحليل العميق', num(c.analyses ?? 0))}${kv('الإشارات المسجلة', num(c.signals ?? 0))}${kv('نتائج الإشارات', num(c.outcomes ?? 0))}${kv('قرارات', num(c.decisions ?? 0))}${kv('تغيرات جودة البيانات', num(c.quality ?? 0))}${kv('تنبيهات', num(c.alerts ?? 0))}${kv('حجم القاعدة', esc(HV.bytes(i.usage)))}` : ''}</div>`;
     if (me && stale) h += `<p class="note" role="alert"><b>الخادم لا يتلقى بيانات حديثة من Binance</b> منذ ${ago(s.binance?.updated)}. إن بقي ذلك فراجع سجل الحاوية (docker compose logs app).</p>`;
     if (s?.db?.err) h += `<p class="note" role="alert"><b>تعذرت الكتابة في قاعدة الخادم:</b> ${esc(s.db.err)}</p>`;
+    if (me && s?.notify?.on) h += `<p class="muted">إشعارات الهاتف (ntfy) مفعّلة${s.notify.sent ? ' · أُرسل ' + num(s.notify.sent) : ''}${s.notify.err ? ' · آخر خطأ: ' + esc(s.notify.err) : ''}. تصل تنبيهاتك المفعّلة من الأنواع: ${esc((s.notify.kinds || []).join('، '))}. وليست توصية: القرار لك.</p>`;
     if (st.pushErr) h += `<p class="note" role="alert">${esc(st.pushErr)}</p>`;
     if (st.msg) h += `<p class="note">${esc(st.msg)}</p>`;
     if (st.conflict) h += `<div class="note" role="alert"><p>الخادم مرتبط بمتصفح آخر${s?.linkedAt ? ' منذ ' + when(s.linkedAt) : ''}. إن ربطته من هنا فستحل قوائمك ومعلماتك محل ما عنده، ولن يستطيع المتصفح الآخر تعديلها. سجله القديم يبقى كما هو.</p>
@@ -150,7 +166,7 @@ const RM = (() => {
     else if (!me) h += `<p class="muted">الربط يرسل إلى الخادم قوائمك ومعلماتك ومفضلتك وصفقاتك وسجلك المحلي ليراقبها ويسجّل لها. الاعتماد يبقى قرارك أنت، والخادم لا يعتمد عملة ولا يصدر حكمًا شرعيًا.</p>
       <div class="row" style="margin:10px 0 0"><button class="pri" data-act="srvlink"${st.busy ? ' disabled' : ''}>${st.busy ? 'جارٍ الربط…' : other ? 'اربطه من هنا (يستبدل الربط الحالي)' : 'اربط هذا المتصفح بالخادم'}</button></div>`;
     else h += `<p class="muted">كل تغيير في قوائمك أو معلماتك يصل الخادم بعد لحظات${st.pushAt ? ' (آخر إرسال ' + ago(st.pushAt) + ')' : ''}. صفحة كل عملة تعرض سجل الخادم افتراضيًا.</p>
-      <div class="row" style="margin:10px 0 0"><a class="btn" href="${esc(st.base)}/api/export" target="_blank" rel="noopener">تنزيل نسخة احتياطية من الخادم</a><button data-act="srvrefresh">تحديث</button><button data-act="srvunlink">فك ربط هذا المتصفح</button></div>`;
+      <div class="row" style="margin:10px 0 0"><a class="btn" href="${esc(st.base)}/api/export" target="_blank" rel="noopener">تنزيل نسخة احتياطية من الخادم</a><button data-act="srvrefresh">تحديث</button>${s?.notify?.on ? `<button data-act="srvnotify"${st.testing ? ' disabled' : ''}>إشعار تجريبي إلى الهاتف</button>` : ''}<button data-act="srvunlink">فك ربط هذا المتصفح</button></div>`;
     return h + urlForm();
   }
   // لا نعيد رسم البطاقة والمستخدم يكتب في حقل داخلها أو فتح تفصيلًا.
@@ -169,7 +185,7 @@ const RM = (() => {
 
   return {
     cached: cardHtml, init() { probe().then(loadInfo).then(changed); loop(); document.addEventListener('visibilitychange', () => { if (!document.hidden) probe(); }); },
-    on: f => subs.push(f), sync, link, probe, setUrl, bar, badge, sigOf, configOf, cands, state: st, linked: mineLinked,
+    on: f => subs.push(f), sync, link, notifyTest, probe, setUrl, bar, badge, sigOf, configOf, cands, state: st, linked: mineLinked,
     useServer: () => cfg.src === 'server' && mineLinked(),
     setSrc: v => { cfg.src = v === 'local' ? 'local' : 'server'; keep(); },
     unlink: () => { cfg.link = ''; cfg.linkAt = 0; st.pushed = ''; keep(); },
@@ -194,6 +210,7 @@ Object.assign(ACT, {
   srvforce(c) { RM.link(c.S, true); return 'skip'; },
   srvcancel() { RM.state.conflict = false; RM.state.msg = ''; },
   srvrefresh() { RM.refreshCard(true); return 'skip'; },
+  srvnotify() { RM.notifyTest(); return 'skip'; },
   srvunlink(c) { RM.unlink(); RM.state.msg = 'فُكّ ربط هذا المتصفح. يبقى الخادم يراقب آخر قوائم أُرسلت إليه.'; },
   srvsrc(c, d) { RM.setSrc(d.v); },
 });

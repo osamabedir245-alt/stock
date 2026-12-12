@@ -36,6 +36,9 @@ services:
       API_TOKEN: ${API_TOKEN:-}              # اختياري: إن وُضع يشترط الواجهة كلها (عدا /api/health) رمزًا
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}      # أسماء مضيفين إضافية مسموحة (للوصول من جهاز آخر لاحقًا، ومعها API_TOKEN)
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      NTFY_TOPIC: ${NTFY_TOPIC:-}            # اختياري: اسم قناة ntfy لإشعارات الهاتف (سرّي: في .env فقط)
+      NTFY_URL: ${NTFY_URL:-}                # اختياري: خادم ntfy خاص بك بدل ntfy.sh
+      NTFY_KINDS: ${NTFY_KINDS:-}            # اختياري: أنواع التنبيهات المرسلة، مثل new,cand,sl (الافتراضي: new,cand,trade,tp,sl,weak)
     ports:
       - "127.0.0.1:${APP_PORT:-8766}:8766"   # من جهازك فقط
     networks: [internal]
