@@ -143,4 +143,5 @@ node tests/run-all.js
 | `server/schema.sql` | المخطط (جداول وفهارس وعرضان) |
 | `server/make-env.js` | ينشئ `.env` بكلمة مرور عشوائية دون طباعتها |
 | `remote.js` (في المجلد الرئيسي) | ربط الصفحة بالخادم: الاكتشاف والربط والدفع وقراءة سجل الخادم |
+| `cache.js` (في المجلد الرئيسي) | ذاكرة شموع في المتصفح (IndexedDB باسم spot-cache) ليظهر الفحص فور فتح الصفحة؛ للمتصفح فقط ولا يشغّلها الخادم |
 | `Dockerfile`, `docker-compose.yml` | الحاويتان: `db` (PostgreSQL 16) و`app` (Node) |

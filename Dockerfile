@@ -8,7 +8,7 @@ WORKDIR /app
 COPY server/package.json server/package-lock.json ./server/
 RUN cd server && npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
-COPY index.html styles.css views.js binance.js halal.js cryptoummah.js live.js deep.js chart.js cycle.js pages.js journal.js alerts.js replay.js db.js history.js backup.js remote.js main.js ./
+COPY index.html styles.css views.js binance.js halal.js cryptoummah.js live.js deep.js chart.js cycle.js pages.js journal.js alerts.js replay.js db.js history.js backup.js remote.js cache.js main.js ./
 COPY server/server.js server/host.js server/store.js server/schema.sql ./server/
 
 # لا يعمل كمدير. داخل الحاوية يستمع على كل الواجهات، لكن compose ينشر المنفذ على 127.0.0.1 فقط من الجهاز.

@@ -198,7 +198,7 @@ Object.assign(ACT, {
   bkcancel(c) { delete c.S.imp; },
   bkrst(c) { c.S.rst = true; },
   bkrstno(c) { delete c.S.rst; },
-  bkrstyes(c) { (async () => { try { await DB.wipe(); } catch {} try { localStorage.removeItem(c.KEY); } catch {} location.reload(); })(); return 'skip'; },
+  bkrstyes(c) { (async () => { try { await DB.wipe(); } catch {} try { await CC.clear(); } catch {} try { localStorage.removeItem(c.KEY); } catch {} location.reload(); })(); return 'skip'; },
 });
 CHG.impfile = (c, t) => {
   const f = t.files?.[0];

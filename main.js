@@ -169,6 +169,17 @@
     return ev;
   }
 
+  // ذاكرة الشموع (cache.js): في أول تحديث بعد فتح الصفحة تُقرأ آخر شموع محفوظة تجتاز فحص الجودة نفسه (Valid)، فيظهر الفحص فورًا قبل جلب الجديد.
+  // لا يُقيَّم الآن إلا من اكتملت إطاراته الثلاثة، فلا يُسجَّل نقص كاذب في الجودة بسبب ما لم يُجلب بعد؛ والباقي يُجلب ويُقيَّم كالمعتاد.
+  let warmed = false;
+  async function warm(list, all) {
+    try {
+      const lim = S.P.ageFast * 1e3, n = await CC.load(LIVE.series, new Set(all), (ser, tf) => BN.quality(ser, need(tf), lim).state === 'Valid', BN.now());
+      const ready = n ? list.filter(s => TFS.every(tf => LIVE.series[s]?.[tf])) : [];
+      if (ready.length) { ready.forEach(s => evaluate(s)); paint(); }
+    } catch (e) { console.error(e); }
+  }
+
   let busy = false, again = false;
   async function refresh() {
     if (busy) { again = true; return; }
@@ -178,6 +189,7 @@
       const list = approved(), extra = [...new Set(JR.open(S).map(t => t.s))].filter(s => !list.includes(s)), all = [...list, ...extra];
       if (all.length) Object.assign(LIVE.tick, await BN.tickers(all));
       LIVE.status = 'ok'; LIVE.err = '';
+      if (!warmed && typeof CC !== 'undefined') { warmed = true; await warm(list, all); }
       // أولوية إصلاح البيانات (المواصفات d5 §8): صفقاتك المفتوحة وإشاراتك النشطة، ثم المفضلة والمراقبة، ثم نافذة اليوم، ثم بقية الفحص العام.
       const hot = new Set([...JR.open(S).map(t => t.s), ...S.sigs.filter(g => g.st === 'active').map(g => g.s)]), win = new Set((S.win?.members || []).map(m => m.s));
       const jobs = [], t0 = Date.now();
@@ -193,6 +205,7 @@
         catch (e) { DQ.fail(s, tf, e, S.P); (LIVE.fail[s] ??= {})[tf] = e.bad ? 'الرمز غير صالح على Binance' : 'تعذر جلب الشموع'; }
       });
       list.forEach(s => evaluate(s));
+      if (typeof CC !== 'undefined') CC.save(LIVE.series);   // بلا انتظار: تُكتب السلاسل التي تغيّرت فقط، وأي عطل يُتجاهل
       const ev = EV.splice(0), now = BN.now();
       try { MKT.tick(S, LIVE, ev, now); } catch (e) { console.error(e); }
       try { CYC.tick(S, LIVE); } catch (e) { console.error(e); }   // نافذة اليوم تُبنى مرة واحدة عند أول تحديث ناجح

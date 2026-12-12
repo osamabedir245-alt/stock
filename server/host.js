@@ -6,7 +6,7 @@
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const { OPS } = require('./store');
 
-const BROWSER_ONLY = new Set(['remote.js']);          // يعمل في الصفحة فقط
+const BROWSER_ONLY = new Set(['remote.js', 'cache.js']);          // يعمل في الصفحة فقط
 const NAME = /^[A-Za-z0-9_-]+\.js$/;
 const KEY = 'spot-proto-v1';                          // مفتاح حالة الموقع في localStorage (main.js)
 const SYM = /^[A-Z0-9]{1,20}$/;

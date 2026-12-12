@@ -27,7 +27,7 @@ const html = read('index.html'), tags = [...html.matchAll(/<script\s+src="([^"]+
   console.log('--- الملفات والمخطط وDocker');
   {
     const sc = scripts(dir);
-    eq('سكربتات الخادم = سكربتات index.html بلا remote.js', sc, tags.filter(f => f !== 'remote.js'));
+    eq('سكربتات الخادم = سكربتات index.html بلا remote.js وcache.js', sc, tags.filter(f => f !== 'remote.js' && f !== 'cache.js'));
     ok('main.js آخر سكربت (يستدعي DB.init وHOST.attach)', sc.at(-1) === 'main.js');
     ok('remote.js يُحمَّل في الصفحة قبل main.js ولا يُحمَّل في الخادم', tags.includes('remote.js') && tags.indexOf('remote.js') < tags.indexOf('main.js') && !sc.includes('remote.js'));
     ok('كل سكربتات index.html موجودة', tags.every(f => fs.existsSync(path.join(dir, f))));

@@ -2,7 +2,7 @@
 // لا يحتاج حزمًا خارجية (Node فقط). الاختبارات تحمّل ملفات الموقع في بيئة معزولة، ولا تتصل بالإنترنت ولا تلمس بيانات المتصفح.
 const { spawnSync } = require('child_process'), path = require('path');
 const app = path.resolve(__dirname, '..');
-const suites = [['test_v2.js', app], ['test_cycle.js', path.join(app, 'cycle.js')], ['test_net.js', app], ['test_db.js', app], ['test_audit.js', app], ['test_server.js', app], ['test_remote.js', app]];
+const suites = [['test_v2.js', app], ['test_cycle.js', path.join(app, 'cycle.js')], ['test_net.js', app], ['test_db.js', app], ['test_audit.js', app], ['test_server.js', app], ['test_remote.js', app], ['test_cache.js', app]];
 let bad = 0;
 for (const [f, arg] of suites) {
   const r = spawnSync(process.execPath, [path.join(__dirname, f), arg], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
