@@ -21,6 +21,18 @@ Object.assign(V, {
       ${table_}`;
   },
 
+  // التوافق/التشابه التاريخي (d2 §20): بطاقة معلومات مساعدة فقط، تُعرض بالأرقام التي بُني عليها الحكم وبتنبيه أنها ليست توقعًا ولا بوابة.
+  simCard(S, s) {
+    const x = LIVE.sim?.[s], L = { 1: 'صاعد', 0: 'جانبي', [-1]: 'هابط' }, M = { 1: 'قوية صاعدة', 0: 'هادئة', [-1]: 'قوية هابطة' };
+    const note = '<p class="muted" style="margin:8px 0 0">معلومة مساعدة فقط: لا تفتح بوابة ولا تغلقها ولا تدخل في الدرجة ولا تضمن استمرار الحركة (الحاضر يقود والتاريخ يساعد). تقارن العملة بحالاتها السابقة هي نفسها على آخر ~40 يومًا، وقيمتها لم تُختبر بعد.</p>';
+    if (!x) return `<h2>التوافق/التشابه التاريخي <span class="muted">· معلومة مساعدة</span></h2><div class="card"><p class="muted" style="margin:0">لم يُحسب بعد: يُحسب تلقائيًا لعملات التحليل العميق بعد جلب تاريخ 1H لها (عملتان في كل تحديث).</p>${note}</div>`;
+    const body = x.err ? `<p class="note" style="margin:0">${esc(x.why)}. سيُعاد الطلب تلقائيًا.</p>`
+      : `<p style="margin:0 0 8px"><b>${esc(DEEP.SIMLAB[x.st])}</b></p>${x.cur ? kv('الحالة الحالية', `4H ${L[x.cur.t4]} · 1H ${L[x.cur.t1]} · حركة 24 س ${M[x.cur.m]}`) : ''}
+        ${kv('حالات سابقة مشابهة (مستقلة)', num(x.n))}${x.n ? kv(`بعد ${x.H} ساعة`, `صعدت حركة ذات معنى في ${num(x.up)} · هبطت في ${num(x.dn)} · بلا حركة واضحة في ${num(x.flat)}`) : ''}
+        ${x.why ? `<p class="muted" style="margin:6px 0 0">${esc(x.why)}</p>` : ''}${kv('التاريخ المستخدم', num(Math.round(x.hours / 24)) + ' يومًا من شموع 1H')}${kv('آخر حساب', when(x.at))}`;
+    return `<h2>التوافق/التشابه التاريخي <span class="muted">· معلومة مساعدة</span></h2><div class="card">${body}${note}</div>`;
+  },
+
   coin(S, s) {
     const back = '<a class="back" href="#analysis">→ كل التحليلات</a>', d = LIVE.da?.[s];
     if (!S.mine[s]) return `${back}<h1>هذه العملة ليست في قوائمك</h1>`;
@@ -41,7 +53,7 @@ Object.assign(V, {
     const p = d.plan, sg = (S.sigs || []).find(x => x.s === s && x.st === 'active');
     const plan = p && d.status === 'enter' ? `<h2>خطة الصفقة <span class="muted">· شراء Spot</span></h2><div class="grid">
         <div class="card">${kv('منطقة الدخول', num(`${Number(p.zone[0].toPrecision(6))} – ${Number(p.zone[1].toPrecision(6))}`))}${kv('وقف الخسارة', price(p.sl))}${kv('مستوى الإبطال', price(p.inv))}
-          ${p.tp.map((x, i) => kv('الهدف ' + (i + 1), `${price(x)} <span class="muted">(${num('1:' + p.rr[i].toFixed(2))})</span>`)).join('')}</div>
+          ${p.tp.map((x, i) => kv('الهدف ' + (i + 1), `${price(x)} <span class="muted">(${num('1:' + p.rr[i].toFixed(2))})</span>${p.tpw?.[i] ? `<br><span class="muted">${esc(DEEP.tpWhy(p.tpw[i]))}</span>` : ''}`)).join('')}</div>
         <div class="card">${kv('المخاطرة', `${num(p.riskPct.toFixed(2) + '%')} <span class="muted">(${num(p.riskAtr.toFixed(1))}× ATR على 1H)</span>`)}${kv('العائد المركّب إلى المخاطرة', num('1:' + p.rrMix.toFixed(2)))}
           ${kv('المدة المتوقعة للهدف الأول', num(p.dur[0] + ' س'))}${kv('السيناريو', esc(DEEP.SCN[d.sc.k][1]))}
           <p class="muted" style="margin-top:8px">${p.tp.length < 3 ? 'لا يوجد هدف ثالث لأن المساحة المنطقية لا تكفي. ' : ''}${p.proj ? 'لا توجد مقاومة قريبة فأُسقطت الأهداف من حجم آخر موجة صاعدة. ' : 'الأهداف عند مقاومات فعلية من قمم 4H و1H و15m، لا نسب ثابتة. '}الوقف أسفل نقطة الإبطال بهامش 0.3×ATR، وإغلاق 15m تحتها يُنهي الإشارة.</p></div></div>
@@ -56,6 +68,7 @@ Object.assign(V, {
         <div><h2 style="margin-top:0">البوابات</h2><ol class="steps">${gates}</ol></div>
       </div>
       ${plan}
+      ${V.simCard(S, s)}
       ${rows ? `<h2>الرسم (15m)</h2><div class="card">${CH.candles(rows, { n: 96, ema: [20, 50], lv, tf: '15m', name: s + '/USDT' })}</div>` : ''}
       <h2>تفصيل الدرجة</h2><p class="muted">اضغط على أي بند لترى عوامله ودرجة كل عامل.</p><div class="grid">${secs}</div>
       ${logT}`;

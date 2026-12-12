@@ -11,7 +11,7 @@ const CYC = (() => {
 
   // أسباب البقاء والدخول، بالترتيب نفسه الذي تستخدمه المواصفات للأولوية.
   const WHY = {
-    p: { up: 'تغير مهم: صارت Candidate', cand: 'ما زالت Candidate', near: 'هدأت لكنها قريبة من الحد', rest: 'من أفضل المتبقين' },
+    p: { sig: 'إشارة نشطة أو صفقة مفتوحة', watch: 'تحت المراقبة', up: 'تغير مهم: صارت Candidate', cand: 'ما زالت Candidate', near: 'هدأت لكنها قريبة من الحد', rest: 'من أفضل المتبقين' },
     f: { cand: 'Candidate عند البناء', act: 'نشاط فوق حد الخمول', back: 'عادت من خارج خانات السابقة' },
   };
   WHY.x = WHY.f;
@@ -26,13 +26,24 @@ const CYC = (() => {
     return Math.max(r(Math.abs(f.mv), P.tMove), r(f.vr, P.tVr), r(f.ac, P.tAc));
   }
 
+  // آخر حالة تحليل عميق معروفة غير «غير مؤهلة» (حالية، وإلا من سجل الانتقالات) تُعدّ معلومة حديثة إن كانت خلال ثلاثة أيام.
+  const WATCH_MS = 3 * 864e5;
+  function lastDeep(S, LIVE, s, now) {
+    const d = LIVE.da?.[s];
+    let r = d && d.status !== 'na' ? { status: d.status, gate: d.gate ?? 0, at: d.at ?? now } : null;
+    if (!r) { const e = (S.dlog || []).findLast(x => x.s === s && x.to !== 'na'); if (e) r = { status: e.to, gate: e.gate ?? 0, at: e.at }; }
+    return r && now - r.at <= WATCH_MS ? r : null;
+  }
+
   // الفحص الأولي لكل عملة معتمدة من نتائج Fast Scan الحية: بيانات صالحة على 15m و1h و4h وسيولة كافية.
-  function snap(S, LIVE) {
+  // sig: إشارة نشطة أو صفقة مفتوحة (تبقى أولوية حتى ينتهي سيناريوها)، watch: تحت المراقبة (wg بوابتها: الأبعد أقرب إلى اكتمال الشرط).
+  function snap(S, LIVE, now = Date.now()) {
+    const act = new Set([...(S.sigs || []).filter(g => g.st === 'active').map(g => g.s), ...(S.trades || []).filter(t => t.st === 'open').map(t => t.s)]);
     return Object.keys(S.mine).filter(s => S.mine[s] === 'approved').map(s => {
       const q = LIVE.q[s], f = LIVE.f[s], sc = LIVE.sc[s];
       const data = TFS.every(tf => q?.[tf]?.state === 'Valid');
-      const liq = !!f && f.liq >= S.P.tLiq;
-      return { s, st: sc?.st ?? 'unavailable', it: interest(f, S.P), data, liq, ok: data && liq };
+      const liq = !!f && f.liq != null && f.liq >= S.P.tLiq, ld = lastDeep(S, LIVE, s, now);
+      return { s, st: sc?.st ?? 'unavailable', it: interest(f, S.P), data, liq, ok: data && liq, sig: act.has(s), watch: ld?.status === 'watch', wg: ld?.status === 'watch' ? ld.gate : 0 };
     });
   }
 
@@ -46,23 +57,29 @@ const CYC = (() => {
   const pick = (c, last) => ({ s: c.s, t: 'f', r: last.has(c.s) ? 'back' : c.st === 'candidate' ? 'cand' : 'act', st: c.st, it: r2(c.it) });
 
   // يبني نافذة يوم جديد: السابقة أولًا بالأولوية (المستوى الثاني)، ثم الجديدة، ويُكمل الخانات الشاغرة من «لم تُحلل».
+  // أولوية السابقة (المواصفات v0.3 §5 و§6): إشارة نشطة أو صفقة مفتوحة (لا تُقصّ بالسقف ولا تخرج بالخمول أو نقص البيانات ما دام سيناريوها حيًّا)،
+  // ثم تحت المراقبة (الأقرب إلى اكتمال الشرط أولًا)، ثم تغير مهم (صارت Candidate)، ثم ما زالت Candidate، ثم القريبة من الحد، ثم أفضل المتبقين.
+  // التشابه التاريخي يُحسب ويُعرض ويُخزَّن كمعلومة فقط، ولا يدخل الترتيب ولا الدرجة قبل أن يثبت الاختبار فائدته (المواصفات d4 §10، §11).
   function build({ coins, P, pw, seen, day }) {
     const by = new Map(coins.map(c => [c.s, c]));
     const last = new Set((pw?.members ?? []).map(m => m.s));
-    const tiers = { up: [], cand: [], near: [], rest: [] }, drop = [];
+    const tiers = { sig: [], watch: [], up: [], cand: [], near: [], rest: [] }, drop = [], placed = new Set();
+    for (const c of coins) if (c.sig) { tiers.sig.push(c); placed.add(c.s); }
+    for (const c of coins) if (c.watch && !c.sig) { tiers.watch.push(c); placed.add(c.s); }
     for (const m of pw?.members ?? []) {
       const c = by.get(m.s);
-      if (!c) continue;                                              // لم تعد معتمدة
+      if (!c || placed.has(c.s)) continue;                           // لم تعد معتمدة، أو دخلت بأولوية أعلى
       if (!c.ok) { drop.push({ s: c.s, r: 'na' }); continue; }
       if (c.st !== 'candidate' && c.it < P.tDormant) { drop.push({ s: c.s, r: 'idle' }); continue; }
       tiers[c.st === 'candidate' ? (m.st === 'candidate' ? 'cand' : 'up') : c.it >= P.tNear ? 'near' : 'rest'].push(c);
     }
     const members = [];
-    for (const k of ['up', 'cand', 'near', 'rest']) {
-      tiers[k].sort((a, b) => b.it - a.it || byName(a, b));
-      for (const c of tiers[k]) if (members.length < P.nPrev) members.push({ s: c.s, t: 'p', r: k, st: c.st, it: r2(c.it) });
+    tiers.watch.sort((a, b) => b.wg - a.wg || b.it - a.it || byName(a, b));
+    for (const k of ['sig', 'watch', 'up', 'cand', 'near', 'rest']) {
+      if (k !== 'watch') tiers[k].sort((a, b) => b.it - a.it || byName(a, b));
+      for (const c of tiers[k]) if (k === 'sig' || members.length - tiers.sig.length < P.nPrev) members.push({ s: c.s, t: 'p', r: k, st: c.st, it: r2(c.it) });
     }
-    const fill = P.nPrev - members.length, used = new Set(members.map(m => m.s));
+    const fill = Math.max(0, P.nPrev - (members.length - tiers.sig.length)), used = new Set(members.map(m => m.s));
     for (const c of pool(coins, used, last, P, seen, day).slice(0, P.nFresh + fill)) members.push(pick(c, last));
     return { day, at: 0, members, drop, fill };
   }
@@ -125,8 +142,31 @@ const CYC = (() => {
     return '';
   }
 
-  return { dayKey, dayNum, label, interest, snap, build, more, queue, start, tick, act, WHY, KIND, DROP, QWHY };
+  // التوسع التدريجي التلقائي (المواصفات v0.3 §4): إن بقيت نتائج التحليل العميق لأعضاء نافذة اليوم ضعيفة (أقل من tGood في «دخول» أو «تحت المراقبة»)
+  // بعد أن حُلّل كل الأعضاء، تُسحب دفعة إضافية من «لم تُحلل» بقدر الحاجة، حتى tAuto دفعات في اليوم. tGood=0 يعطّله. لا يُجبر النظام على إنتاج فرص:
+  // يتوقف حين لا يبقى مرشح مؤهل. تُسجَّل كل دفعة (متى وكم وما كانت النتيجة) في نافذة اليوم وتظهر في صفحة الدورة.
+  function auto(S, LIVE, now = Date.now()) {
+    const P = S.P, w = S.win;
+    if (!w || !(P.tGood > 0) || !(P.tAuto > 0) || w.day !== dayKey(now) || (w.auto?.length || 0) >= P.tAuto) return null;
+    const ms = w.members.filter(m => S.mine[m.s] === 'approved');
+    if (!ms.length || ms.some(m => !LIVE.da?.[m.s])) return null;     // لم يُحلَّل الجميع بعد: لا حكم على النتائج
+    const good = ms.filter(m => ['enter', 'watch'].includes(LIVE.da[m.s].status)).length;
+    if (good >= P.tGood) return null;
+    const add = more({ coins: snap(S, LIVE, now), P, win: w, pw: S.pw, seen: S.sp || {}, day: w.day });
+    if (!add.length) return null;
+    w.members.push(...add);
+    (w.auto ??= []).push({ at: now, n: add.length, good, before: ms.length });
+    S.seen = S.seen || {};
+    for (const m of add) S.seen[m.s] = w.day;
+    log(S);
+    return { n: add.length, good };
+  }
+
+  return { dayKey, dayNum, label, interest, snap, build, more, queue, start, tick, act, auto, WHY, KIND, DROP, QWHY };
 })();
+
+// سجل الدفعات التلقائية لنافذة اليوم: متى سُحبت وكم عملة، وما كانت النتيجة قبلها.
+const autoLog = w => (w.auto || []).length ? `<div class="note"><b>سُحبت تلقائيًا:</b> ${w.auto.map(a => `${when(a.at)}: ${num(a.n)} عملة (كان في «دخول» أو «تحت المراقبة» ${num(a.good)} من ${num(a.before)})`).join(' · ')}</div>` : '';
 
 Object.assign(V, {
   cycle(S) {
@@ -169,7 +209,7 @@ Object.assign(V, {
     const cardPrev = `<div class="card"><h3>لماذا بقيت العملات السابقة</h3>
       ${pv.length ? bars(Object.entries(CYC.WHY.p).map(([k, t]) => [t, pv.filter(m => m.r === k).length]), pv.length) : '<p class="muted">لا توجد عملات سابقة في هذه النافذة.</p>'}
       ${drops.length ? `<p class="muted">خرجت من السابقة: ${dropTxt}.</p>` : ''}
-      <p class="muted">أسباب «إشارة نشطة» و«تحت المراقبة» لا تدخل في اختيار السابقة بعد، لأن التحليل العميق تجريبي ولم يثبت تاريخيًا.</p></div>`;
+      <p class="muted">ترتيب أولوية السابقة: إشارة نشطة أو صفقة مفتوحة (تبقى حتى ينتهي سيناريوها ولا يقصّها السقف)، ثم تحت المراقبة (الأقرب إلى اكتمال الشرط أولًا)، ثم تغير مهم، ثم ما زالت Candidate، ثم القريبة من الحد، ثم أفضل المتبقين. حالات الإشارة والمراقبة من التحليل العميق التجريبي الذي لم يثبت تاريخيًا، والتشابه التاريخي معلومة مساعدة تُعرض في صفحة تحليل العملة ولا تدخل الترتيب ولا الدرجة قبل أن يثبت الاختبار فائدتها.</p></div>`;
     const cardQueue = `<div class="card"><h3>لم تُحلل</h3><div class="fig">${num(q.length)}</div>
       <p class="muted">عملات معتمدة تنتظر دورها، وتعود إليها العملات التي خرجت من السابقة.</p>
       ${Object.entries(CYC.QWHY).map(([k, t]) => kv(t, num(qn(k)))).join('')}
@@ -185,7 +225,7 @@ Object.assign(V, {
 
     return `${head}${msg(S)}${strip}${split}${fill}${small}
       <div class="row"><button data-cyc="extra">سحب دفعة إضافية (${num(P.nExtra)})</button><button data-cyc="rebuild">إعادة بناء نافذة اليوم</button></div>
-      <p class="muted">الدفعة الإضافية تُسحب من «لم تُحلل» عندما ترى نتائج اليوم ضعيفة. لا يوجد حكم تلقائي بذلك، فالقرار لك.</p>
+      <p class="muted">الدفعة الإضافية تُسحب من «لم تُحلل» عندما ترى نتائج اليوم ضعيفة. ${P.tGood > 0 && P.tAuto > 0 ? `ويسحب الموقع دفعة تلقائيًا (حتى ${num(P.tAuto)} في اليوم) إذا حُلّل كل أعضاء النافذة وكان في «دخول» أو «تحت المراقبة» أقل من ${num(P.tGood)} منهم، ثم يتوقف حين تتحسن النتائج أو تنتهي المرشحات المؤهلة؛ لا يُجبر على إنتاج فرص.` : 'السحب التلقائي متوقف من الإعدادات، فالقرار لك.'}</p>${autoLog(w)}
       <h2>نافذة اليوم</h2>
       ${table('stack', ['العملة', 'المصدر والسبب', 'Fast Scan', 'قوة النشاط', `الحركة ${num(P.nMove * 15 / 60)}س`, 'نسبة الحجم', '24 ساعة'], rows,
         'لا توجد عملات في النافذة: لم تجتز أي عملة معتمدة الفحص الأولي وحد الخمول.')}

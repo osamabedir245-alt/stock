@@ -35,8 +35,36 @@ const JR = (() => {
       pf: gl > 0 ? gw / gl : null, exp: sum(rs.map(x => x.c.usd)) / n, streak, dd, dur: mean(rs.map(x => x.t.exitAt - x.t.at)), nR: withR.length, avgR: mean(withR.map(x => x.c.r)) };
   }
 
-  const DONE = new Set(['tp', 'sl', 'inv', 'exp']);
-  const END = { tp: 'وصلت كل الأهداف', sl: 'SL تحقق على السوق', inv: 'أُبطلت بإغلاق تحت مستوى الإبطال', exp: 'انتهت مدة التتبع', lost: 'ضاعت شموع التتبع فلا تُحسب', rm: 'أُخرجت العملة من المعتمدة فلا تُحسب' };
+  // أفضل العملات أداءً (المواصفات d1 §3): من صفقاتك المغلقة الحقيقية فقط، ولا تدخل عملة الترتيب قبل min صفقات مغلقة عليها حتى لا يُبنى على حالات قليلة.
+  function best(S, min) {
+    const by = {};
+    for (const t of (S.trades || []).filter(t => t.st === 'closed')) { const c = final(t); if (c) (by[t.s] ??= []).push(c); }
+    const rows = Object.entries(by).map(([s, a]) => ({ s, n: a.length, net: sum(a.map(c => c.usd)), win: a.filter(c => c.usd > 0).length / a.length, avgR: mean(a.filter(c => c.r != null).map(c => c.r)) }));
+    return { rows: rows.filter(r => r.n >= min).sort((x, y) => y.net - x.net || (x.s < y.s ? -1 : 1)), below: rows.filter(r => r.n < min).length };
+  }
+
+  // تفسير النتيجة (المواصفات d2 §31): وسوم مشتقة من أحداث مسجلة فقط، ولا تُخترع بعد ظهور النتيجة. ما لا تدعمه حقيقة مسجلة (اختراق كاذب، ضعف الزخم، تقلب خادع، فشل 15m)
+  // لا يُنسب إلى الإشارة. f فشل، s نجاح، d تأخر. سبب نجاح «السيناريو» هو سيناريو الدخول الذي سجّله التحليل لحظة الإصدار إن بلغت الإشارة هدفًا.
+  const TAG = { sl: ['وصول SL', 'f'], inv: ['كسر الإبطال', 'f'], rev1h: ['انعكاس 1H', 'f'], mkt: ['تغير السوق', 'f'], tp1: ['وصول TP1', 's'], tp2: ['وصول TP2', 's'], tp3: ['وصول TP3', 's'], late: ['تأخر السيناريو', 'd'], exp: ['انتهت مدة التتبع', 'd'], struct: ['تغير هيكلي على 4H/1H', 'f'], struct2: ['انتهت بتغير هيكلي بعد بلوغ هدف', 'd'], repl: ['استُبدلت بإشارة جديدة بعد تغير السوق', 'd'] };
+  function tags(S, g) {
+    if (!g || g.st !== 'ended' || !g.end || !['tp', 'sl', 'inv', 'exp', 'struct', 'repl'].includes(g.end.k)) return [];
+    const k = g.end.k, loss = k === 'sl' || k === 'inv' || (k === 'struct' && !(g.hi >= 1)), out = [];
+    if (loss) out.push(k);
+    else if (k === 'struct') out.push('struct2');
+    else if (k === 'repl') out.push('repl');
+    if (g.hi >= 1) out.push('tp' + Math.min(3, g.hi));
+    if (k === 'exp') out.push('exp');
+    if (g.late) out.push('late');
+    if (loss && g.mk && g.end.mk && g.mk !== g.end.mk) out.push('mkt');
+    if (loss && (S?.dlog || []).some(e => e.s === g.s && e.at > g.at && e.at <= g.end.at + 6e4 && e.to === 'none' && e.gate === 3)) out.push('rev1h');
+    if (g.hi >= 1 && g.scen && g.scen !== 'none' && DEEP.SCN[g.scen]) out.push('scn:' + g.scen);
+    return out;
+  }
+  const tagLabel = t => t.startsWith('scn:') ? 'نجاح بسيناريو: ' + (DEEP.SCN[t.slice(4)]?.[1] ?? t.slice(4)) : TAG[t]?.[0] ?? t;
+  const tagKind = t => t.startsWith('scn:') ? 's' : TAG[t]?.[1] ?? 'd';
+
+  const DONE = new Set(['tp', 'sl', 'inv', 'exp', 'struct', 'repl']);
+  const END = { tp: 'وصلت كل الأهداف', sl: 'SL تحقق على السوق', inv: 'أُبطلت بإغلاق تحت مستوى الإبطال', exp: 'انتهت مدة التتبع', struct: 'انتهت بتغير هيكلي على 4H أو 1H', repl: 'أُغلقت واستُبدلت بإشارة جديدة بعد تغير السوق', lost: 'ضاعت شموع التتبع فلا تُحسب', rm: 'أُخرجت العملة من المعتمدة فلا تُحسب' };
   // أداء الإشارات: يُحسب من الإشارات المنتهية فقط؛ ما ضاع تتبعه لا يدخل. النتيجة بوحدة R: هدف 1 أو وقف أو إبطال، أيها أولًا.
   function sigStats(sigs) {
     const L = sigs.filter(x => x.st === 'ended' && DONE.has(x.end.k) && x.r1 != null);
@@ -44,7 +72,7 @@ const JR = (() => {
     const tt = L.filter(x => x.tpAt?.[1]), act = sigs.filter(x => x.st === 'active').length;
     return { n: L.length, act, lost: sigs.filter(x => x.st === 'ended' && (x.end.k === 'lost' || x.end.k === 'rm')).length, all: grp(() => true),
       tp: [1, 2, 3].map(k => L.filter(x => x.hi >= k && x.tp.length >= k).length), tpN: [1, 2, 3].map(k => L.filter(x => x.tp.length >= k).length),
-      sl: L.filter(x => x.end.k === 'sl').length, inv: L.filter(x => x.end.k === 'inv').length, exp: L.filter(x => x.end.k === 'exp').length, amb: L.filter(x => x.amb).length,
+      sl: L.filter(x => x.end.k === 'sl').length, inv: L.filter(x => x.end.k === 'inv').length, exp: L.filter(x => x.end.k === 'exp').length, struct: L.filter(x => x.end.k === 'struct').length, repl: L.filter(x => x.end.k === 'repl').length, amb: L.filter(x => x.amb).length,
       score: [[60, 70], [70, 80], [80, 101]].map(([a, b]) => [`${a}–${Math.min(b - 1, 100)}`, grp(x => x.total >= a && x.total < b)]),
       scen: Object.keys(DEEP.SCN).filter(k => k !== 'none').map(k => [DEEP.SCN[k][1], grp(x => x.scen === k)]).filter(([, g]) => g.n),
       mk: ['rising', 'mixed', 'falling'].map(k => [MKT.LAB[k], grp(x => x.mk === k)]).filter(([, g]) => g.n),
@@ -89,7 +117,7 @@ const JR = (() => {
   }
   const WHY = { tp: 'وصلت هدفي', sl: 'ضرب وقف الخسارة', manual: 'خروج يدوي بقراري', other: 'سبب آخر' };
 
-  return { nz, open, sl0, calc, live, final, plHtml, stats, sigStats, form, closeForm, editForm, WHY, END, DONE, localInput, small, mean };
+  return { nz, open, sl0, calc, live, final, plHtml, stats, best, tags, tagLabel, tagKind, TAG, sigStats, form, closeForm, editForm, WHY, END, DONE, localInput, small, mean };
 })();
 
 // ===== الأحداث =====
@@ -148,9 +176,10 @@ Object.assign(V, {
     const trades = S.trades || [], openT = trades.filter(t => t.st === 'open').reverse(), closed = trades.filter(t => t.st === 'closed').sort((a, b) => b.exitAt - a.exitAt);
     const execBtns = x => `<div class="row" style="margin:6px 0 0">${Object.entries(EXEC).map(([k, v]) => `<button data-act="exec" data-a="${esc(x.id)}" data-st="${k}" aria-pressed="${k === execOf(S, x.id)}">${v}</button>`).join('')}</div>`;
     const sigCard = x => { const p = LIVE.tick[x.s]?.p, d = p ? 100 * (p - x.px) / x.px : null;
-      return `<div class="card"><h3>${sym(x.s)} ${x.late ? '<span class="st warn">تأخرت عن المدة المتوقعة</span>' : ''}</h3>
+      return `<div class="card"><h3>${sym(x.s)} ${x.weak ? '<span class="st watch">🟡 ضعف: تحت المراقبة وإعادة التقييم</span>' : '<span class="st enter">🟢 فعالة</span>'} ${x.late ? '<span class="st warn">تأخرت عن المدة المتوقعة</span>' : ''}</h3>
+        ${x.weak ? `<p class="note" style="margin:0 0 8px">منذ ${dur(Date.now() - x.weak.at)}: ${esc(x.weak.why)}. الإشارة لا تنتهي بالوقت وحده، وتنتهي عند تحقق هدف أو وقف أو إبطال أو تغير هيكلي على 4H/1H.</p>` : ''}
         ${kv('دخول الإشارة', price(x.px))}${kv('السعر الآن', `${pxs(x.s)} ${d == null ? '' : signed(d, 2)}`)}${kv('وقف الخسارة', price(x.sl))}
-        ${x.tp.map((v, i) => kv('الهدف ' + (i + 1), `${price(v)} ${x.hi > i ? '<span class="up">✓ تحقق على السوق</span>' : ''}`)).join('')}
+        ${x.tp.map((v, i) => kv('الهدف ' + (i + 1), `${price(v)} ${x.hi > i ? '<span class="up">✓ تحقق على السوق</span>' : ''}${x.tpw?.[i] ? `<br><span class="muted">${esc(x.tpw[i])}</span>` : ''}`)).join('')}
         ${kv('الدرجة', num(x.total + ' / 100'))}${kv('المدة المتوقعة للهدف 1', num(x.dur[0] + ' س'))}${kv('منذ', dur(Date.now() - x.at))}
         <p class="muted" style="margin:8px 0 0">${esc(x.why)} · <a href="#coin-${x.s.toLowerCase()}">التفاصيل</a></p>
         <p class="muted" style="margin:10px 0 0">وضع التنفيذ (من تسجيلك أنت)</p>${execBtns(x)}
@@ -168,7 +197,8 @@ Object.assign(V, {
       `${Array.isArray(e.from) ? e.from.join(' · ') || '—' : esc(e.from ?? '—')} ← ${Array.isArray(e.to) ? e.to.join(' · ') || '—' : esc(e.to ?? '—')}`] }));
     const log = Object.entries(S.exec || {}).flatMap(([id, l]) => l.map(e => ({ id, ...e }))).sort((x, y) => y.at - x.at).slice(0, 20)
       .map(e => ({ cells: [sym(sigs.find(x => x.id === e.id)?.s || e.id.split('-')[0]), esc(EXEC[e.st] || e.st), when(e.at)] }));
-    const past = ended.map(x => ({ cells: [sym(x.s), when(x.at), EXEC[execOf(S, x.id)], `<span class="st ${x.hi >= 1 ? 'enter' : x.end.k === 'lost' || x.end.k === 'rm' ? 'na' : 'none'}">${esc(JR.END[x.end.k])}${x.hi ? ` · بلغت TP${x.hi}` : ''}</span>`, x.r1 == null || x.end.k === 'lost' || x.end.k === 'rm' ? '—' : rr(x.r1)] }));
+    const past = ended.map(x => ({ cells: [sym(x.s), when(x.at), EXEC[execOf(S, x.id)], `<span class="st ${x.hi >= 1 ? 'enter' : x.end.k === 'lost' || x.end.k === 'rm' ? 'na' : x.end.k === 'repl' ? 'watch' : 'none'}">${esc(JR.END[x.end.k])}${x.hi ? ` · بلغت TP${x.hi}` : ''}</span>`, x.r1 == null || x.end.k === 'lost' || x.end.k === 'rm' ? '—' : rr(x.r1),
+      JR.tags(S, x).map(t => esc(JR.tagLabel(t))).join('، ') || '<span class="muted">—</span>'] }));
 
     const pre = S.tform ? JR.form(S) : S.tclose && trades.find(t => t.id === S.tclose) ? JR.closeForm(S, trades.find(t => t.id === S.tclose)) : S.tedit && trades.find(t => t.id === S.tedit) ? JR.editForm(S, trades.find(t => t.id === S.tedit)) : '';
     return `<h1>الصفقات والإشارات</h1>
@@ -180,7 +210,7 @@ Object.assign(V, {
       <p class="muted" style="margin-top:10px">عدم التسجيل لا يعني أنك لم تدخل؛ تبقى الحالة «غير محدد» حتى تعدّلها. كل تعديل يُحفظ كحدث جديد ولا يمحو ما قبله. وصول السوق إلى الوقف أو الهدف يُسجَّل كحدث سوقي، ولا يُفترض أنه خروجك أنت.</p>
       ${closed.length ? `<h2>صفقاتي المغلقة</h2>${table('stack', ['العملة', 'الدخول', 'الخروج', 'سعر الدخول', 'سعر الخروج', 'الصافي بعد الرسوم', 'السبب', 'المدة', ''], closed.map(cRow), '')}` : ''}
       ${edits.length ? `<h2>تعديلات الصفقات</h2>${table('stack', ['العملة', 'الوقت', 'الحقل', 'من ← إلى'], edits, '')}` : ''}
-      <h2>إشارات انتهت</h2>${table('stack', ['العملة', 'الوقت', 'وضع التنفيذ', 'النتيجة', 'بوحدة R'], past, 'لا توجد إشارات منتهية بعد.')}
+      <h2>إشارات انتهت</h2>${table('stack', ['العملة', 'الوقت', 'وضع التنفيذ', 'النتيجة', 'بوحدة R', 'الأسباب (من أحداث مسجلة)'], past, 'لا توجد إشارات منتهية بعد.')}
       <h2>سجل تعديل وضع التنفيذ</h2>${table('stack', ['العملة', 'الحالة', 'الوقت'], log, 'لم تسجل أي وضع تنفيذ بعد.')}`;
   },
 
@@ -202,13 +232,26 @@ Object.assign(V, {
         <p class="muted">R = مخاطرة الإشارة. النتيجة: الهدف الأول أو الوقف أو الإبطال، أيها أولًا، بلا رسوم.</p></div></div>${JR.small(G.n)}
         ${gtab(G.score, 'درجة الإشارة')}${gtab(G.scen, 'السيناريو')}${gtab(G.mk, 'حالة السوق عند الإشارة')}`
       : '<p class="note">لا توجد إشارات منتهية بعد. الإشارات التجريبية تُسجَّل أثناء فتح الموقع وتُتبع تلقائيًا؛ جرّب <a href="#calib">الاختبار التاريخي</a> لترى كيف كان المحرك سيتصرف على الماضي.</p>';
-    const linked = closed.filter(t => t.sig && (S.sigs || []).some(x => x.id === t.sig)).map(t => { const g = S.sigs.find(x => x.id === t.sig), c = JR.final(t);
-      return { cells: [sym(t.s), when(t.at), c ? money(c.usd) + ' USDT' : '—', g.st === 'ended' ? esc(JR.END[g.end.k]) : 'نشطة', g.r1 == null ? '—' : rr(g.r1)] }; });
+    // الانزلاق عند الدخول: فرق سعر دخولك الفعلي عن سعر دخول الإشارة المرتبطة (موجب = دخلت أغلى). يظهر حين تربط صفقتك بإشارتها فقط.
+    const slip = (t, g) => 100 * (t.px - g.px) / g.px, lk = closed.filter(t => t.sig && (S.sigs || []).some(x => x.id === t.sig));
+    const linked = lk.map(t => { const g = S.sigs.find(x => x.id === t.sig), c = JR.final(t), sp = slip(t, g);
+      return { cells: [sym(t.s), when(t.at), c ? money(c.usd) + ' USDT' : '—', g.st === 'ended' ? esc(JR.END[g.end.k]) : 'نشطة', g.r1 == null ? '—' : rr(g.r1), `<span class="n ${sp > 0 ? 'dn' : sp < 0 ? 'up' : ''}">${(sp > 0 ? '+' : '') + sp.toFixed(2)}%</span>`] }; });
+    const avgSlip = lk.length ? lk.reduce((x, t) => x + slip(t, S.sigs.find(g => g.id === t.sig)), 0) / lk.length : null;
+    const BEST = JR.best(S, S.P?.nBest ?? 5);
+    const bestHtml = BEST.rows.length ? table('stack', ['العملة', 'صفقات مغلقة', 'نسبة النجاح', 'الصافي بعد الرسوم (USDT)', 'متوسط R'], BEST.rows.map(r => ({ cells: [sym(r.s), num(r.n), pct(r.win), money(r.net), rr(r.avgR)] })), '')
+      : `<p class="note">لا تدخل عملة هذا الترتيب قبل أن تُغلق ${num(S.P?.nBest ?? 5)} صفقات عليها على الأقل، حتى لا يُبنى الترتيب على حالات قليلة${BEST.below ? ` (عندك ${num(BEST.below)} عملة بصفقات أقل من ذلك)` : ''}.</p>`;
+    const tc = {};
+    for (const g of S.sigs || []) for (const t of JR.tags(S, g)) tc[t] = (tc[t] || 0) + 1;
+    const tgrp = k => Object.entries(tc).filter(([t]) => JR.tagKind(t) === k).sort((a, b) => b[1] - a[1]).map(([t, n]) => [JR.tagLabel(t), n]);
+    const nTagged = Object.values(tc).length ? G.n : 0;
+    const tagCard = nTagged ? `<div class="grid" style="margin-top:14px">${[['أسباب الفشل المحتملة', 'f'], ['أسباب النجاح', 's'], ['التأخر', 'd']].map(([h, k]) => tgrp(k).length ? `<div class="card"><h3>${h}</h3>${bars(tgrp(k), Math.max(1, G.n))}</div>` : '').join('')}</div>
+      <p class="muted">الأسباب تُشتق من أحداث سُجلت فعلًا (نوع النهاية، والهدف الذي بلغته، وسيناريو الدخول، وتغير حالة السوق بين الإصدار والنهاية، وانعكاس 1H في سجل التحليل) ولا تُخترع بعد النتيجة. اختراق كاذب وضعف الزخم وتقلب خادع لا تُنسب لعدم وجود حقيقة مسجلة تدعمها.</p>` : '';
     return `<h1>الإحصائيات</h1>
       <p class="lead">أداء الإشارات يشمل كل الإشارات حتى التي لم تدخلها، أما التداول الفعلي فيشمل ما سجلته أنت فقط. لا تُبنى استنتاجات قوية من عينة صغيرة، والإحصائيات لا تغير النظام تلقائيًا.</p>
       <h2>تداولي الفعلي</h2>${actual}${why.length ? `<div class="card" style="margin-top:14px"><h3>أسباب إغلاق صفقاتي</h3>${bars(why, closed.length)}</div>` : ''}
-      <h2>أداء الإشارات <span class="muted">· وضع الظل</span></h2>${sigs}
-      ${linked.length ? `<h2>صفقاتي مقابل إشاراتها</h2>${table('stack', ['العملة', 'الدخول', 'نتيجتي', 'نتيجة الإشارة', 'بوحدة R'], linked, '')}` : ''}
+      <h2>أفضل العملات أداءً</h2><p class="muted">من صفقاتك الحقيقية المغلقة فقط، مرتبة بالصافي بعد الرسوم.</p>${bestHtml}
+      <h2>أداء الإشارات <span class="muted">· وضع الظل</span></h2>${sigs}${tagCard}
+      ${linked.length ? `<h2>صفقاتي مقابل إشاراتها</h2>${table('stack', ['العملة', 'الدخول', 'نتيجتي', 'نتيجة الإشارة', 'بوحدة R', 'الانزلاق عند الدخول'], linked, '')}<p class="muted">متوسط الانزلاق ${avgSlip == null ? '—' : (avgSlip > 0 ? '+' : '') + avgSlip.toFixed(2) + '%'}: موجب يعني أن دخولك كان أغلى من سعر دخول الإشارة.</p>` : ''}
       <p class="note" style="margin-top:16px">ما تكشفه الإحصائيات يتحول إلى اقتراح تجريبي يُختبر تاريخيًا قبل اعتماده، ولا يُغيَّر النظام بناءً على حالات قليلة.</p>`;
   },
 });

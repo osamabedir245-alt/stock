@@ -1,20 +1,20 @@
 {
   const KEY = 'spot-proto-v1', VER = 2;
-  const NAV = [['home', 'المتابعة'], ['lists', 'قوائم العملات'], ['cycle', 'الدورة اليومية'], ['analysis', 'التحليل'], ['trades', 'الصفقات'],
+  const NAV = [['home', 'الرئيسية'], ['lists', 'قوائم العملات'], ['cycle', 'الدورة اليومية'], ['analysis', 'التحليل'], ['trades', 'الصفقات'],
     ['alerts', 'التنبيهات'], ['stats', 'الإحصائيات'], ['calib', 'المعايرة'], ['prefs', 'الإعدادات']];
   const LIVE_PAGES = ['home', 'lists', 'cycle', 'analysis', 'trades', 'alerts', 'stats', 'prefs'];   // «المعايرة» لا تُعاد رسمها في الخلفية
   const TFS = ['15m', '1h', '4h'];
   // حقول مؤقتة للواجهة لا تُحفظ: رسائل وبحث ونماذج مفتوحة وتأكيدات.
   const VOLATILE = ['msg', 'q', 'qshow', 'imp', 'rst', 'tform', 'tclose', 'tedit', 'del'];
-  const fresh = () => ({ v: VER, mine: {}, P: { ...PDEF }, log: [], last: {}, tab: 'approved', msg: '', exec: {}, trades: [], sigs: [], dlast: {}, dlog: [],
-    fav: {}, sort: 'rank', flt: 'all', ctf: '15m', al: AL.defaults(), alog: [], adk: {}, welcome: true });
+  const fresh = () => ({ v: VER, pv: 2, mine: {}, P: { ...PDEF }, log: [], last: {}, tab: 'approved', msg: '', exec: {}, trades: [], sigs: [], dlast: {}, dlog: [],
+    fav: {}, sort: 'rank', flt: 'all', ctf: '15m', al: AL.defaults(), alog: [], adk: {}, welcome: true, qlog: [], mlog: [], xr: {} });
 
   let S = fresh(), had = false, savedV = 0;
   try {
     const saved = JSON.parse(localStorage.getItem(KEY));
     if (saved && typeof saved === 'object') {
       had = true; savedV = saved.v || 0;
-      S = { ...S, ...saved, P: { ...PDEF, ...saved.P }, mine: { ...saved.mine }, log: saved.log || [], last: saved.last || {}, msg: '' };
+      S = { ...S, ...saved, P: { ...PDEF, ...saved.P }, mine: { ...saved.mine }, log: saved.log || [], last: saved.last || {}, msg: '', pv: saved.pv || 1 };
       // رموز أضافها المستخدم في النسخة الأولى تنتقل إلى قائمته الحقيقية.
       for (const s of saved.added || []) S.mine[s] ??= saved.lists?.[s] || 'approved';
       delete S.added; delete S.lists;
@@ -31,8 +31,10 @@
     if (savedV < 2) { S.exec = {}; delete S.off; }   // الإصدار الأول كان يحفظ بيانات عرض وهمية هنا
     const D = AL.defaults();
     S.al = { ...D, ...S.al, on: { ...D.on, ...S.al?.on } };
-    for (const k of ['exec', 'dlast', 'fav', 'adk']) if (!S[k] || typeof S[k] !== 'object') S[k] = {};
-    for (const k of ['trades', 'sigs', 'dlog', 'alog']) if (!Array.isArray(S[k])) S[k] = [];
+    for (const k of ['exec', 'dlast', 'fav', 'adk', 'xr']) if (!S[k] || typeof S[k] !== 'object') S[k] = {};
+    for (const k of ['trades', 'sigs', 'dlog', 'alog', 'qlog', 'mlog']) if (!Array.isArray(S[k])) S[k] = [];
+    // pv 2: الإشارة لا يحدد عمرها الوقت وحده (المواصفات d2 §26)، فمدة التتبع الافتراضية صارت «بلا حد». نُحدّث القيمة المبدئية القديمة (7) فقط.
+    if ((S.pv || 1) < 2) { if (S.P.xTrackDays === 7) S.P.xTrackDays = PDEF.xTrackDays; S.pv = 2; }
     S.v = VER;
   }
   normalize();
@@ -81,14 +83,14 @@
     try { view.innerHTML = draw(); for (const f of AFTER) f(view, S); }   // AFTER: ما يُملأ بعد الرسم من القاعدة (غير متزامن)
     catch (e) {
       console.error(e);
-      view.innerHTML = `<p class="note" role="alert"><b>تعذر عرض هذه الصفحة.</b> ${esc(e.message)}. ارجع إلى <a href="#home">المتابعة</a>؛ وإن تكرر الخطأ فنزّل نسخة احتياطية من <a href="#prefs">الإعدادات</a> ثم امسح البيانات.</p>`;
+      view.innerHTML = `<p class="note" role="alert"><b>تعذر عرض هذه الصفحة.</b> ${esc(e.message)}. ارجع إلى <a href="#home">الرئيسية</a>؛ وإن تكرر الخطأ فنزّل نسخة احتياطية من <a href="#prefs">الإعدادات</a> ثم امسح البيانات.</p>`;
     }
   }
 
   // يحدّث الأسعار والتغير والربح/الخسارة في مكانها دون إعادة رسم الصفحة، فلا يضيع ما تكتبه ولا موضع التمرير.
   function livePaint() {
     for (const el of view.querySelectorAll('[data-px]')) el.innerHTML = price(LIVE.tick[el.dataset.px]?.p);
-    for (const el of view.querySelectorAll('[data-chg]')) el.innerHTML = change(el.dataset.chg);
+    for (const el of view.querySelectorAll('[data-lchg]')) el.innerHTML = change(el.dataset.lchg);
     for (const el of view.querySelectorAll('[data-pl]')) el.innerHTML = JR.plHtml(S, el.dataset.pl);
   }
 
@@ -104,18 +106,30 @@
     for (const [id, v] of kept) { const el = document.getElementById(id); if (el) el.value = v; }
   }
 
-  function evaluate(s) {
-    const ser = LIVE.series[s] || {}, q = {};
-    for (const tf of TFS) q[tf] = ser[tf] ? BN.quality(ser[tf], need(tf))
-      : { state: 'Unavailable', issues: [LIVE.fail[s]?.[tf] || 'لم تصل البيانات'], count: 0, need: need(tf), last: null, closed: [] };
+  const rd = (v, d) => v == null || !Number.isFinite(v) ? null : +v.toFixed(d);
+  // why: سبب الفحص عند الانتقال (المواصفات d4 §9): scheduled عند وصول شمعة جديدة، manual عند تغيير معلماتك، event عند استعادة بيانات بعد تعطلها.
+  function evaluate(s, why = 'scheduled') {
+    const ser = LIVE.series[s] || {}, q = {}, pq = LIVE.q[s], lim = S.P.ageFast * 1e3;
+    for (const tf of TFS) {
+      q[tf] = ser[tf] ? BN.quality(ser[tf], need(tf), lim)
+        : { state: 'Unavailable', issues: [LIVE.fail[s]?.[tf] || 'لم تصل البيانات'], codes: [LIVE.rt[s + '|' + tf]?.bad ? 'bad_symbol' : 'nodata'], count: 0, need: need(tf), last: null, closed: [], late: null, miss: 0, gaps: [], rcv: null };
+      DQ.log(S, s, tf, q[tf], ser[tf], psid());
+    }
     LIVE.q[s] = q;
-    const f = LIVE.f[s] = q['15m'].state === 'Valid' ? BN.features(q['15m'].closed, S.P) : null;
+    // الميزات تُحسب أيضًا مع نقص جزئي في الشموع (كل ميزة تحتاج شموعها فقط)؛ أما التأخر وعدم الصلاحية وانعدام البيانات فلا ميزات معها.
+    const q15 = q['15m'], f = LIVE.f[s] = ['Valid', 'Insufficient', 'Incomplete'].includes(q15.state) && q15.closed.length > 1 ? BN.features(q15.closed, S.P) : null;
+    if (f) f.h1 = BN.usable(q['1h'], lim) ? BN.context1h(q['1h'].closed, S.P) : null;
     const res = LIVE.sc[s] = BN.scan(q['15m'], f, S.P);
     const prev = S.last[s];
+    // آخر حالة معروفة قبل التعطل: تُعرض كقديمة ولا تُمحى (من الذاكرة، وإلا من آخر انتقال مسجل بعد إعادة فتح الصفحة).
+    if (res.st !== 'unavailable') LIVE.lk[s] = res.st;
+    else { const k = LIVE.lk[s] ?? S.log.findLast(e => e.s === s && e.to !== 'unavailable')?.to; if (k) res.last = k; }
     if (prev === res.st) return;
     if (res.st === 'candidate' && prev && (S.fav[s] || JR.open(S).some(t => t.s === s))) EV.push({ k: 'cand', s });
-    S.log.push({ s, at: Date.now(), data: q['15m'].last, reason: prev ? 'scheduled' : 'first', from: prev || null, to: res.st, why: res.why,
-      f: f && { mv: +f.mv.toFixed(2), vr: f.vr == null ? null : +f.vr.toFixed(2), ac: f.ac == null ? null : +f.ac.toFixed(1), liq: Math.round(f.liq) }, ps: psid() });
+    const restored = !!pq && pq['15m'].state !== 'Valid' && q['15m'].state === 'Valid';
+    S.log.push({ s, at: Date.now(), data: q['15m'].last, reason: prev ? (restored ? 'event' : why) : 'first', from: prev || null, to: res.st, why: res.why,
+      f: f && { mv: rd(f.mv, 2), vr: rd(f.vr, 2), ac: rd(f.ac, 1), liq: f.liq == null ? null : Math.round(f.liq), rng: rd(f.rng, 2), ex: f.flag ? 1 : 0,
+        h1: f.h1 ? { mv: rd(f.h1.mv, 2), vr: rd(f.h1.vr, 2), x: f.h1.x ? 1 : 0 } : null }, ps: psid() });
     S.log = S.log.slice(-1500);
     S.last[s] = res.st;
   }
@@ -135,6 +149,24 @@
     return [...set].filter(s => S.mine[s] === 'approved');
   }
 
+  // التوافق/التشابه التاريخي (المواصفات d2 §20): معلومة مساعدة تُحسب لعملات التحليل العميق من تاريخ 1H طويل (حوالي 40 يومًا في طلب واحد) يُجلب عند الحاجة،
+  // لعملتين على الأكثر في كل تحديث، وتُعاد كل nSimAge ساعات (والفاشلة بعد 10 دقائق). لا تدخل بوابة ولا درجة، وتُخزَّن مع سجل التحليل ليُختبر أثرها لاحقًا.
+  async function simPass(now) {
+    const P = S.P, ev = [];
+    if (!(P.xSim > 0)) return ev;
+    const hot = new Set([...JR.open(S).map(t => t.s), ...S.sigs.filter(g => g.st === 'active').map(g => g.s), ...Object.keys(S.fav).filter(s => S.fav[s])]);
+    const age = P.nSimAge * 36e5, due = s => { const x = LIVE.sim[s]; return !x || now - x.at > (x.err ? 10 * 60e3 : age); };
+    const todo = deepScope().filter(s => LIVE.da[s] && LIVE.da[s].status !== 'na' && due(s)).sort((a, b) => (hot.has(b) ? 1 : 0) - (hot.has(a) ? 1 : 0)).slice(0, 2);
+    for (const s of todo) {
+      const prev = LIVE.sim[s]?.st;
+      try { LIVE.sim[s] = { ...DEEP.similar((await BN.history(s, '1h', now - 960 * 36e5, now)).filter(r => r.ct < now), P), at: now }; }
+      catch { LIVE.sim[s] = { st: 'na', n: 0, up: 0, dn: 0, flat: 0, err: 1, why: 'تعذر جلب تاريخ 1H', at: now }; }
+      const x = LIVE.sim[s];
+      if (hot.has(s) && x.st !== prev && (x.st === 'up' || x.st === 'down')) ev.push({ k: 'sim', s, st: x.st, n: x.n, up: x.up, dn: x.dn, H: x.H });
+    }
+    return ev;
+  }
+
   let busy = false, again = false;
   async function refresh() {
     if (busy) { again = true; return; }
@@ -144,28 +176,36 @@
       const list = approved(), extra = [...new Set(JR.open(S).map(t => t.s))].filter(s => !list.includes(s)), all = [...list, ...extra];
       if (all.length) Object.assign(LIVE.tick, await BN.tickers(all));
       LIVE.status = 'ok'; LIVE.err = '';
-      const jobs = [];
+      // أولوية إصلاح البيانات (المواصفات d5 §8): صفقاتك المفتوحة وإشاراتك النشطة، ثم المفضلة والمراقبة، ثم نافذة اليوم، ثم بقية الفحص العام.
+      const hot = new Set([...JR.open(S).map(t => t.s), ...S.sigs.filter(g => g.st === 'active').map(g => g.s)]), win = new Set((S.win?.members || []).map(m => m.s));
+      const jobs = [], t0 = Date.now();
       for (const s of all) for (const tf of list.includes(s) ? TFS : ['15m']) {
         const last = LIVE.series[s]?.[tf]?.rows.filter(r => r.closed).at(-1)?.ct ?? 0;
-        if (BN.now() > last + BN.TF[tf] + 5e3) jobs.push([s, tf]);
+        if (BN.now() > last + BN.TF[tf] + 5e3 && DQ.due(s, tf, t0)) jobs.push([s, tf]);
       }
-      // عند فشل الجلب تبقى آخر بيانات سليمة، وتظهر متأخرة مع مرور الوقت بدل اختفائها.
+      jobs.sort((a, b) => DQ.prio(S, hot, win, a[0]) - DQ.prio(S, hot, win, b[0]));
+      // عند فشل الجلب تبقى آخر بيانات سليمة، وتظهر متأخرة مع مرور الوقت بدل اختفائها. إعادة المحاولة بفواصل تتضاعف حتى حد أقصى،
+      // فلا حلقة بلا نهاية: يُسجَّل عدد المحاولات وآخر خطأ، ورمز مرفوض من Binance لا يُعاد طلبه إلا بعد ست ساعات.
       await pool(jobs, 4, async ([s, tf]) => {
-        try { (LIVE.series[s] ??= {})[tf] = await BN.klines(s, tf); if (LIVE.fail[s]) delete LIVE.fail[s][tf]; }
-        catch (e) { (LIVE.fail[s] ??= {})[tf] = e.bad ? 'الرمز غير صالح على Binance' : 'تعذر جلب الشموع'; }
+        try { (LIVE.series[s] ??= {})[tf] = await BN.klines(s, tf); DQ.ok(s, tf); if (LIVE.fail[s]) delete LIVE.fail[s][tf]; }
+        catch (e) { DQ.fail(s, tf, e, S.P); (LIVE.fail[s] ??= {})[tf] = e.bad ? 'الرمز غير صالح على Binance' : 'تعذر جلب الشموع'; }
       });
-      list.forEach(evaluate);
+      list.forEach(s => evaluate(s));
       const ev = EV.splice(0), now = BN.now();
       try { MKT.tick(S, LIVE, ev, now); } catch (e) { console.error(e); }
       try { CYC.tick(S, LIVE); } catch (e) { console.error(e); }   // نافذة اليوم تُبنى مرة واحدة عند أول تحديث ناجح
       LIVE.ps = psid();
       try { await DEEP.backfill(S, LIVE, now); } catch (e) { console.error(e); }   // شموع الإشارات النشطة الناقصة تُجلب من تاريخ Binance
       try { ev.push(...DEEP.run(S, LIVE, deepScope(), now)); } catch (e) { console.error(e); }
+      try { if (CYC.auto(S, LIVE, now)) ev.push(...DEEP.run(S, LIVE, deepScope(), now)); } catch (e) { console.error(e); }   // التوسع التلقائي عند ضعف النتائج، ويُحلَّل الأعضاء الجدد فورًا
+      try { ev.push(...await simPass(now)); } catch (e) { console.error(e); }
       try { AL.catchup(S, LIVE, now); AL.process(S, LIVE, ev, now); AL.tickCheck(S, LIVE, now); } catch (e) { console.error(e); }
       LIVE.updated = Date.now();
     } catch {
       LIVE.status = 'down';
       LIVE.err = navigator.onLine ? 'لم يستجب الخادم أو حُجب الطلب.' : 'لا يوجد اتصال بالإنترنت.';
+      // انقطاع كامل: لا تصل شموع جديدة، فتُقاس جودة آخر بيانات سليمة بالزمن الحالي لتظهر متأخرة بدل أن تبقى «صالحة»، ويُنبَّه على بيانات صفقاتك وإشاراتك (المواصفات d5 §8).
+      try { for (const s of approved()) if (LIVE.series[s]) evaluate(s); AL.process(S, LIVE, [], BN.now()); } catch (e) { console.error(e); }
     }
     busy = false;
     save(); paint();
@@ -183,9 +223,18 @@
       const p = await BN.prices(syms);
       for (const s in p) if (LIVE.tick[s] && p[s] > 0) LIVE.tick[s].p = p[s];
       LIVE.px = Date.now();
-      const n = AL.tickCheck(S, LIVE, BN.now());
-      if (n) save();
-      header(); livePaint();
+      const now = BN.now(), n = AL.tickCheck(S, LIVE, now);
+      // إعادة تحليل بحدث سعري (المواصفات d2 §22): للعملات المراقبة فقط حين ينحرف سعرها الحي بما يكفي عن آخر تحليل، دون انتظار إغلاق الشمعة.
+      let hit = [];
+      try {
+        hit = DEEP.eventDue(S, LIVE, now);
+        if (hit.length) {
+          for (const s of hit) { LIVE.evt[s] = true; LIVE.evtAt[s] = now; }
+          AL.process(S, LIVE, DEEP.run(S, LIVE, hit, now), now);
+        }
+      } catch (e) { console.error(e); }
+      if (n || hit.length) save();
+      if (hit.length) paint(); else { header(); livePaint(); }
       if (n && location.hash === '#alerts' && !S.tform) render();
     } catch {}   // عند الفشل نكتفي بالتحديث الكامل كل 20 ثانية
     polling = false;
@@ -198,7 +247,7 @@
       for (const k of Object.keys(S)) delete S[k];
       Object.assign(S, fresh(), next);
       S.msg = ''; savedV = VER; normalize();
-      LIVE.da = {}; LIVE.sc = {}; LIVE.f = {}; LIVE.q = {};
+      LIVE.da = {}; LIVE.sc = {}; LIVE.f = {}; LIVE.q = {}; LIVE.sim = {};
     } };
 
   view.addEventListener('click', e => {
@@ -224,7 +273,7 @@
       refresh();
     }
     else if (d.cyc) { S.msg = CYC.act(S, LIVE, d.cyc); }
-    else if ('pdef' in d) { S.P = { ...PDEF }; approved().forEach(s => LIVE.series[s] && evaluate(s)); EV.length = 0; refresh(); }
+    else if ('pdef' in d) { S.P = { ...PDEF }; approved().forEach(s => LIVE.series[s] && evaluate(s, 'manual')); EV.length = 0; refresh(); }
     else return;
     save(); render();
   });
@@ -247,7 +296,7 @@
         const v = Number(fd.get(k));
         if (Number.isFinite(v) && v >= 0) S.P[k] = k[0] === 'n' ? Math.max(1, Math.round(v)) : v;
       }
-      approved().forEach(s => LIVE.series[s] && evaluate(s)); EV.length = 0;
+      approved().forEach(s => LIVE.series[s] && evaluate(s, 'manual')); EV.length = 0;
       save(); render(); refresh();
       return;
     }

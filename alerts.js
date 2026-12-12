@@ -5,14 +5,16 @@ const AL = (() => {
   const TYPES = [
     ['new', 'إشارة جديدة (تجريبية)', 0], ['watch', 'عملة تحت المراقبة', 0], ['chg', 'تغير الإشارة: وصول السوق إلى هدف', 0], ['end', 'انتهاء الإشارة', 0],
     ['trade', 'تغير مهم في صفقة مفتوحة: اقتراب من وقف الخسارة', 1], ['tp', 'وصول هدف في صفقة مفتوحة', 1], ['sl', 'وصول وقف الخسارة في صفقة مفتوحة', 1],
-    ['late', 'تأخر السيناريو', 0], ['mkt', 'تغير حالة السوق', 1], ['sim', 'تشابه تاريخي', -1], ['exec', 'وضع التنفيذ غير محدد', 0],
-    ['cand', 'Candidate جديدة في مفضلتي (Fast Scan، وليست إشارة شراء)', 1], ['data', 'تأخر بيانات عملة في صفقة مفتوحة', 1],
+    ['late', 'تأخر السيناريو', 0], ['weak', 'ضعف في صفقة مفتوحة (تغير في 4H أو 1H دون تحقق وقفك)', 1], ['mkt', 'تغير حالة السوق', 1], ['sim', 'تشابه تاريخي قوي (معلومة مساعدة غير مختبرة، لعملات أتابعها فقط)', 0], ['exec', 'وضع التنفيذ غير محدد', 0],
+    ['cand', 'Candidate جديدة في مفضلتي (Fast Scan، وليست إشارة شراء)', 1], ['data', 'تأخر بيانات عملة أراقبها (صفقة مفتوحة أو إشارة نشطة)', 1],
   ];
-  const PRIO = { trade: 0, tp: 0, sl: 0, data: 0, new: 1, chg: 1, end: 1, watch: 2, late: 2, mkt: 2, exec: 2, cand: 3 };
+  const PRIO = { trade: 0, tp: 0, sl: 0, weak: 0, data: 0, new: 1, chg: 1, end: 1, watch: 2, late: 2, mkt: 2, exec: 2, cand: 3, sim: 3 };
   const PLBL = ['صفقاتي المفتوحة', 'الإشارات', 'تغيرات', 'متابعة'];
-  const CD = { cand: 6 * 3600e3, watch: 6 * 3600e3, mkt: 20 * 60e3, data: 3 * 3600e3 };   // فترة هدوء بين تنبيهين متشابهين؛ غيرها يُنبَّه مرة لكل حدث
+  // exec: «وضع التنفيذ غير محدد» يستمر تذكيره حتى تحدد وضعك أو تنتهي الإشارة (المواصفات d2 §24)، فيتكرر كل ثلاث ساعات.
+  const CD = { cand: 6 * 3600e3, watch: 6 * 3600e3, weak: 6 * 3600e3, mkt: 20 * 60e3, data: 3 * 3600e3, exec: 3 * 3600e3, sim: 12 * 3600e3 };   // فترة هدوء بين تنبيهين متشابهين؛ غيرها يُنبَّه مرة لكل حدث
   const M15 = 9e5;
   const fmt = v => String(+Number(v).toPrecision(6));
+  const ago = ms => ms < 5400e3 ? Math.max(1, Math.round(ms / 60e3)) + ' دقيقة' : ms < 48 * 36e5 ? (ms / 36e5).toFixed(1) + ' ساعة' : (ms / 864e5).toFixed(1) + ' يوم';
   const defaults = () => ({ on: Object.fromEntries(TYPES.map(([k, , d]) => [k, d === 1])), sys: false });
   const unread = S => (S.alog || []).filter(a => !a.r).length;
 
@@ -32,8 +34,8 @@ const AL = (() => {
     return 1;
   }
 
-  const mkt = { rising: 'صاعد', falling: 'هابط', mixed: 'مختلط' };
-  const ENDTXT = { tp: 'حققت كل أهدافها على السوق', sl: 'ضربت وقف الخسارة على السوق', inv: 'أُبطلت بإغلاق تحت مستوى الإبطال', exp: 'انتهت مدة تتبعها', lost: 'ضاع تتبعها لغياب الشموع', rm: 'أُخرجت عملتها من المعتمدة' };
+  const mkt = { rising: 'صاعد', falling: 'هابط', mixed: 'جانبي / مختلط' };
+  const ENDTXT = { tp: 'حققت كل أهدافها على السوق', sl: 'ضربت وقف الخسارة على السوق', inv: 'أُبطلت بإغلاق تحت مستوى الإبطال', exp: 'انتهت مدة تتبعها', struct: 'انتهت بتغير هيكلي على 4H أو 1H قبل بلوغ هدف أو وقف', repl: 'أُغلقت واستُبدلت بإشارة جديدة بعد تغير السوق (لا تُعدَّل القديمة لتلائم السعر)', lost: 'ضاع تتبعها لغياب الشموع', rm: 'أُخرجت عملتها من المعتمدة' };
 
   // أحداث المحرك (إشارات، مراقبة، سوق، Candidate) إلى تنبيهات.
   function process(S, L, ev, now) {
@@ -45,8 +47,10 @@ const AL = (() => {
         watch: { k: 'watch', text: `${nm} تحت المراقبة: ${e.why}`, key: 'watch|' + e.s, go },
         chg: { k: 'chg', text: `السوق وصل ${String(e.why).replace('tp', 'الهدف ')} في الإشارة التجريبية على ${nm}`, key: `chg|${e.sig}|${e.why}`, go: 'trades' },
         end: { k: 'end', text: `الإشارة التجريبية على ${nm} ${ENDTXT[e.why] || 'انتهت'}`, key: 'end|' + e.sig, go: 'trades' },
+        weak: { k: 'weak', text: e.pos === 'sig' ? `ضعف محتمل في إشارة ${nm} التي أعلنت دخولها: ${e.why}. لم يتحقق وقفها بعد، فراجع مركزك (قرار الخروج لك)` : `ضعف محتمل في صفقتك المفتوحة على ${nm}: ${e.why}. لم يتحقق وقفك بعد، فراجع صفقتك (قرار الخروج لك)`, key: 'weak|' + e.s, go: 'pair-' + (e.s || '').toLowerCase() },
         late: { k: 'late', text: `الإشارة التجريبية على ${nm} تأخرت عن المدة المتوقعة للهدف الأول`, key: 'late|' + e.sig, go: 'trades' },
-        mkt: { k: 'mkt', text: `تغيرت حالة السوق (اتساع العملات المعتمدة) من ${mkt[e.from]} إلى ${mkt[e.to]}`, key: 'mkt|' + e.to, go: 'home' },
+        mkt: { k: 'mkt', text: `تغيرت حالة السوق (اتجاه عملاتك المعتمدة على 4H) من ${mkt[e.from]} إلى ${mkt[e.to]}`, key: 'mkt|' + e.to, go: 'home' },
+        sim: { k: 'sim', text: `📊 ${nm}: ${e.st === 'up' ? 'توافق تاريخي صاعد' : 'توافق تاريخي هابط'}. بعد ${e.n} حالة سابقة مشابهة لهذه العملة نفسها (اتجاه 4H و1H وحركة 24 ساعة) ${e.st === 'up' ? 'صعدت' : 'هبطت'} حركة ذات معنى خلال ${e.H} ساعة في ${e.st === 'up' ? e.up : e.dn} منها. معلومة مساعدة غير مختبرة وليست توصية، والحاضر هو الأساس`, key: 'sim|' + e.s, go: 'coin-' + (e.s || '').toLowerCase() },
         cand: { k: 'cand', text: `${nm} صارت Candidate في Fast Scan: تستحق التحليل العميق، وليست إشارة شراء`, key: 'cand|' + e.s, go: 'pair-' + (e.s || '').toLowerCase() },
       }[e.k];
       if (a) n += add(S, { ...a, s: e.s }, now);
@@ -54,9 +58,18 @@ const AL = (() => {
     // إشارة نشطة منذ نصف ساعة ولم تحدد وضع تنفيذها
     for (const g of S.sigs || []) if (g.st === 'active' && now - g.at > 30 * 60e3 && execOf(S, g.id) === 'unknown')
       n += add(S, { k: 'exec', s: g.s, key: 'exec|' + g.id, text: `لم تحدد بعد هل دخلت إشارة ${g.s}/USDT التجريبية`, go: 'trades' }, now);
-    // بيانات عملة في صفقة مفتوحة لا تُحدَّث
-    for (const t of JR.open(S)) { const q = L.q[t.s]?.['15m'];
-      if (q && !['Valid'].includes(q.state)) n += add(S, { k: 'data', s: t.s, key: 'data|' + t.s, text: `بيانات 15m لـ ${t.s}/USDT (صفقتك المفتوحة) حالتها ${q.state}: لا تعتمد على الأرقام حتى تعود صالحة`, go: 'pair-' + t.s.toLowerCase() }, now); }
+    // بيانات عملة تراقبها (صفقة مفتوحة أو إشارة نشطة) لا تُحدَّث: التنبيه يذكر الزوج والإطار وآخر وقت بيانات والسبب (المواصفات d5 §8)،
+    // ويُعاد بعد فترة هدوء إن لم تُستعد. حد التأخر لمراقبة الإشارة والصفقة مستقل (ageSig).
+    const watched = new Map();
+    for (const t of JR.open(S)) watched.set(t.s, 'صفقتك المفتوحة');
+    for (const g of S.sigs || []) if (g.st === 'active' && !watched.has(g.s)) watched.set(g.s, 'إشارتك النشطة');
+    const lim = (S.P?.ageSig ?? 60) * 1e3;
+    for (const [s, what] of watched) for (const tf of ['15m']) {
+      const q = L.q[s]?.[tf];
+      if (!q || (q.state === 'Valid' && !(q.late > lim))) continue;
+      const when_ = q.last ? `آخر شمعة مكتملة قبل ${ago(now - q.last)}` : 'لا توجد شمعة مكتملة', why = q.state === 'Valid' ? 'تأخر التحديث' : q.issues?.[0] || q.state;
+      n += add(S, { k: 'data', s, key: `data|${s}|${tf}`, text: `بيانات ${tf} لـ ${s}/USDT (${what}) ${q.state === 'Valid' ? 'متأخرة' : 'حالتها ' + q.state}. ${when_}. السبب: ${why}. لا تعتمد على الأرقام حتى تعود صالحة`, go: 'pair-' + s.toLowerCase() }, now);
+    }
     for (const k in S.adk || {}) if (now - S.adk[k] > 14 * 864e5) delete S.adk[k];
     return n;
   }

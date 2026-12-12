@@ -1,7 +1,7 @@
 // طبقة بيانات Binance Spot العامة: قراءة فقط، بلا مفاتيح API، ولا تنفذ أي أمر.
 // تحوّل بيانات المصدر إلى نموذج موحّد، ثم تفحص جودتها، ثم تحسب ميزات Fast Scan.
 const BN = (() => {
-  const VERSION = 1;   // إصدار صيغ Fast Scan (الميزات والقواعد). يُرفع عند أي تغيير فيها، ويدخل في بصمة نسخة المعلمات المحفوظة مع السجلات.
+  const VERSION = 2;   // إصدار صيغ Fast Scan (الميزات والقواعد). يُرفع عند أي تغيير فيها، ويدخل في بصمة نسخة المعلمات المحفوظة مع السجلات. 2: حد التذبذب، نافذتا النشاط المستقلتان، علامة التطرف بالتذبذب، سياق 1H.
   const HOSTS = ['https://data-api.binance.vision', 'https://api.binance.com'];
   const TF = { '15m': 15 * 60e3, '1h': 60 * 60e3, '4h': 4 * 60 * 60e3 };
   const LIMIT = { '15m': 200, '1h': 120, '4h': 120 };
@@ -69,25 +69,34 @@ const BN = (() => {
 
   // جودة البيانات لكل زوج وإطار: Valid / Delayed / Incomplete / Insufficient / Invalid.
   // الفجوة تُحسب فقط إن وقعت داخل النافذة التي يحتاجها التحليل؛ ما قبلها قديم ولا يُستخدم، فتُقتطع الشموع عند آخر فجوة.
-  function quality(series, need) {
-    const { tf } = series, issues = [], seen = new Set(), all = [];
+  // lim: أقصى تأخر مقبول (مللي ثانية) بعد موعد إغلاق الشمعة التالية، يختلف بحسب الغرض (المواصفات d5 §5). late: مقدار التأخر الحالي،
+  // miss: عدد الشموع الناقصة في الفجوات، gaps: أحدث الفجوات (من، إلى)، codes: رموز المشكلات القابلة للقراءة آليًا (d5 §9).
+  function quality(series, need, lim = 90e3) {
+    const { tf } = series, issues = [], codes = [], seen = new Set(), all = [];
     let dup = 0;
     for (const r of series.rows) { if (seen.has(r.t)) dup++; else { seen.add(r.t); all.push(r); } }
-    if (dup) issues.push(dup + ' شمعة مكررة لم تُحتسب');
+    if (dup) { issues.push(dup + ' شمعة مكررة لم تُحتسب'); codes.push('dup'); }
     all.sort((a, b) => a.t - b.t);
-    let from = 0, gaps = 0;
-    for (let i = 1; i < all.length; i++) if (all[i].t - all[i - 1].t !== TF[tf]) { gaps++; from = i; }
+    let from = 0, gaps = 0, miss = 0;
+    const gl = [];
+    for (let i = 1; i < all.length; i++) {
+      const d = all[i].t - all[i - 1].t;
+      if (d !== TF[tf]) { gaps++; from = i; miss += Math.max(1, Math.round(d / TF[tf]) - 1); gl.push([all[i - 1].t + TF[tf], all[i].t]); }
+    }
     const rows = all.slice(from);
     const bad = rows.filter(r => ![r.o, r.h, r.l, r.c, r.v].every(Number.isFinite) || r.v < 0 || r.h < Math.max(r.o, r.c, r.l) || r.l > Math.min(r.o, r.c));
     const closed = rows.filter(r => r.closed), last = closed.at(-1);
     let state = 'Valid';
-    if (bad.length) { state = 'Invalid'; issues.push(bad.length + ' شمعة بقيم غير منطقية'); }
-    else if (closed.length < need && from > 0) { state = 'Incomplete'; issues.push(gaps + ' فجوة زمنية داخل النافذة المطلوبة'); }
-    else if (closed.length < need) { state = 'Insufficient'; issues.push(`${closed.length} شمعة مكتملة من ${need} مطلوبة`); }
-    else if (now() - last.ct > TF[tf] + 90e3) { state = 'Delayed'; issues.push('آخر شمعة مكتملة أقدم من المتوقع'); }
-    else if (gaps) issues.push(gaps + ' فجوة قديمة خارج النافذة المطلوبة لم تُستخدم');
-    return { state, issues, closed: bad.length ? [] : closed, last: last ? last.ct : null, count: closed.length, need };
+    if (bad.length) { state = 'Invalid'; issues.push(bad.length + ' شمعة بقيم غير منطقية'); codes.push('ohlc'); }
+    else if (closed.length < need && from > 0) { state = 'Incomplete'; issues.push(gaps + ' فجوة زمنية داخل النافذة المطلوبة'); codes.push('gap'); }
+    else if (closed.length < need) { state = 'Insufficient'; issues.push(`${closed.length} شمعة مكتملة من ${need} مطلوبة`); codes.push('short'); }
+    else if (now() - last.ct > TF[tf] + lim) { state = 'Delayed'; issues.push('آخر شمعة مكتملة أقدم من المتوقع'); codes.push('late'); }
+    else if (gaps) { issues.push(gaps + ' فجوة قديمة خارج النافذة المطلوبة لم تُستخدم'); codes.push('oldgap'); }
+    const late = last ? Math.max(0, now() - last.ct - TF[tf]) : null;
+    return { state, issues, codes, closed: bad.length ? [] : closed, last: last ? last.ct : null, count: closed.length, need, late, miss, gaps: gl.slice(-5), rcv: series.received ?? null };
   }
+  // هل تصلح بيانات هذا الإطار لغرض حدّه lim؟ Delayed بتأخر ضمن حد الغرض تصلح (الحدود تختلف: Fast Scan والتحليل العميق ومراقبة الإشارة).
+  const usable = (q, lim) => !!q && (q.state === 'Valid' || q.state === 'Delayed') && (q.late == null || q.late <= lim);
 
 
   // أسعار لحظية فقط (خفيفة): تُستخدم بين تحديثين كاملين لتحريك السعر على الشاشة.
@@ -121,33 +130,57 @@ const BN = (() => {
 
   const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
   const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-  const need15 = P => Math.max(P.nBase + P.nRecent, P.nMove + 1, P.nVol, 96);
+  const need15 = P => Math.max(P.nBase + P.nRecent, (P.nActB || P.nBase) + (P.nActR || P.nRecent), P.nMove + 1, P.nVol, 96);
 
   // معادلات المواصفات التقنية 5.2 على شموع 15m المكتملة فقط.
+  // كل ميزة تُحسب إن توفرت شموعها وحدها وإلا تكون null: نقص الشموع يمنع الحساب الذي يحتاجها فقط (المواصفات d5 §6 و§10).
+  // part: هل غابت ميزة بسبب نقص الشموع (لا بسبب أن خط أساسها صفر)؟ فلا نحكم بأن العملة هادئة وهي لم تُفحص كاملة.
   function features(c, P) {
-    const last = c.at(-1), ago = c[c.length - 1 - P.nMove];
-    const rec = c.slice(-P.nRecent), base = c.slice(-P.nRecent - P.nBase, -P.nRecent);
-    const bv = mean(base.map(r => r.v)), bn = mean(base.map(r => r.n));
-    const mv = 100 * (last.c - ago.c) / ago.c;
+    const n = c.length;
+    if (n < 2) return null;
+    const last = c[n - 1], aR = P.nActR || P.nRecent, aB = P.nActB || P.nBase;   // نافذتا النشاط مستقلتان عن نافذتي الحجم (§5.1)
+    const okMv = n >= P.nMove + 1, okRng = n >= P.nVol, okVr = n >= P.nBase + P.nRecent, okAc = n >= aB + aR, okLiq = n >= 96;
+    const mv = okMv ? 100 * (last.c - c[n - 1 - P.nMove].c) / c[n - 1 - P.nMove].c : null;
+    const rng = okRng ? median(c.slice(-P.nVol).map(r => 100 * (r.h - r.l) / r.c)) : null;
+    const bv = okVr ? mean(c.slice(-P.nRecent - P.nBase, -P.nRecent).map(r => r.v)) : 0, bn = okAc ? mean(c.slice(-aR - aB, -aR).map(r => r.n)) : 0;
     return {
-      mv, rng: median(c.slice(-P.nVol).map(r => 100 * (r.h - r.l) / r.c)),
-      vr: bv > 0 ? mean(rec.map(r => r.v)) / bv : null,
-      ac: bn > 0 ? 100 * (mean(rec.map(r => r.n)) - bn) / bn : null,
-      liq: c.slice(-96).reduce((x, r) => x + r.qv, 0),
-      flag: Math.abs(mv) >= P.tExt,
+      mv, rng,
+      vr: bv > 0 ? mean(c.slice(-P.nRecent).map(r => r.v)) / bv : null,
+      ac: bn > 0 ? 100 * (mean(c.slice(-aR).map(r => r.n)) - bn) / bn : null,
+      liq: okLiq ? c.slice(-96).reduce((x, r) => x + r.qv, 0) : null,
+      flag: (mv != null && Math.abs(mv) >= P.tExt) || (rng != null && P.tExtV > 0 && rng >= P.tExtV),   // تحذير بالحركة أو بالتذبذب، ولا يرفض الزوج
+      part: !(okMv && okRng && okVr && okAc && okLiq),
     };
   }
 
-  function scan(q, f, P) {
-    if (!q) return { st: 'unavailable', why: 'لم تصل بيانات 15m بعد' };
-    if (q.state !== 'Valid') return { st: 'unavailable', why: 'بيانات 15m: ' + q.state };
-    if (f.liq < P.tLiq) return { st: 'notready', why: 'السيولة أقل من الحد التجريبي' };
-    const hits = [];
-    if (Math.abs(f.mv) >= P.tMove) hits.push('الحركة');
-    if (f.vr != null && f.vr >= P.tVr) hits.push('الحجم');
-    if (f.ac != null && f.ac >= P.tAc) hits.push('النشاط');
-    return hits.length ? { st: 'candidate', why: 'تجاوز الحد التجريبي في: ' + hits.join('، ') } : { st: 'notready', why: 'لا حركة ولا نشاط يتجاوز الحدود التجريبية' };
+  // سياق 1H (المواصفات d4 §6): هل يمتد النشاط الحالي إلى إطار أكبر؟ معلومة مساعدة لا تغيّر حالة Fast Scan، فلا نحسب المعلومة نفسها مرتين.
+  function context1h(c, P) {
+    const k = P.nCtx || 4, b = P.nCtxB || 24;
+    if (!c || c.length < k + 1) return null;
+    const last = c.at(-1), ago = c[c.length - 1 - k], kr = Math.max(1, k >> 1);
+    const mv = 100 * (last.c - ago.c) / ago.c, base = c.slice(-kr - b, -kr), bv = base.length >= 6 ? mean(base.map(r => r.v)) : 0;
+    const vr = bv > 0 ? mean(c.slice(-kr).map(r => r.v)) / bv : null;
+    return { mv, vr, x: Math.abs(mv) >= P.tMove || (vr != null && vr >= P.tVr) };
   }
 
-  return { VERSION, TF, now, sync, listed, tickers, prices, klines, history, quality, features, scan, need15 };
+  // الحالات الثلاث: Candidate (تجاوز حدًا) وNot Ready (سليمة ولا تجاوز) وUnavailable (لا يمكن الحكم). Candidate ليست إشارة شراء.
+  // مع نقص جزئي في الشموع (Insufficient/Incomplete) تُحسب الميزات التي توفرت شموعها: تجاوزها يكفي للترشيح،
+  // أما غياب التجاوز فلا يعني الهدوء ما دامت ميزة لم تُفحص، فتبقى «غير متاحة» لا «غير جاهزة».
+  function scan(q, f, P) {
+    if (!q) return { st: 'unavailable', why: 'لم تصل بيانات 15m بعد' };
+    const partial = (q.state === 'Insufficient' || q.state === 'Incomplete') && !!f;
+    if (q.state !== 'Valid' && !partial) return { st: 'unavailable', why: 'بيانات 15m: ' + q.state };
+    if (f.liq == null) return { st: 'unavailable', why: 'السيولة لا تُحسب بعد: شموع 15m غير كافية' };
+    if (f.liq < P.tLiq) return { st: 'notready', why: 'السيولة أقل من الحد التجريبي' };
+    const hits = [];
+    if (f.mv != null && Math.abs(f.mv) >= P.tMove) hits.push('الحركة');
+    if (f.vr != null && f.vr >= P.tVr) hits.push('الحجم');
+    if (f.ac != null && f.ac >= P.tAc) hits.push('النشاط');
+    if (P.tVol > 0 && f.rng != null && f.rng >= P.tVol) hits.push('التذبذب');
+    if (hits.length) return { st: 'candidate', why: 'تجاوز الحد التجريبي في: ' + hits.join('، ') + (f.part ? ' (بعض الميزات لم تُحسب لنقص الشموع)' : '') };
+    return f.part ? { st: 'unavailable', why: 'لا تجاوز في الميزات المحسوبة، وبعضها تعذر حسابه لنقص الشموع' }
+      : { st: 'notready', why: 'لا حركة ولا نشاط يتجاوز الحدود التجريبية' };
+  }
+
+  return { VERSION, TF, now, sync, listed, tickers, prices, klines, history, quality, usable, features, context1h, scan, need15 };
 })();

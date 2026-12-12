@@ -22,7 +22,8 @@ const bars = (rows, max, cls = '') => rows.map(([label, v]) =>
 
 // آخر وضع تنفيذ سجّله المستخدم لإشارة (المفتاح هو رقم الإشارة).
 const execOf = (S, id) => S.exec?.[id]?.at(-1)?.st ?? 'unknown';
-const when = t => t ? num(new Date(t).toLocaleString('ar-u-nu-latn', { dateStyle: 'short', timeStyle: 'short' })) : '—';
+// علامات الاتجاه (RLM) التي يضيفها قالب التاريخ العربي تُربك العرض داخل نطاق LTR معزول فيظهر التاريخ مقلوبًا، فتُحذف (كما في سجل history.js).
+const when = t => t ? num(new Date(t).toLocaleString('ar-u-nu-latn', { dateStyle: 'short', timeStyle: 'short' }).replace(/[‎‏؜]/g, '')) : '—';
 const dur = ms => { const h = ms / 36e5; return num(h < 1 ? Math.max(1, Math.round(h * 60)) + ' د' : h < 48 ? h.toFixed(1) + ' س' : (h / 24).toFixed(1) + ' يوم'); };
 const pct = (v, d = 0) => v == null ? '—' : num((100 * v).toFixed(d) + '%');
 const f2 = (v, d = 2) => v == null || !Number.isFinite(v) ? '—' : num(v.toFixed(d));

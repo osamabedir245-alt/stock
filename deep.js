@@ -3,14 +3,20 @@
 // الدوال نقية: لا تقرأ الشاشة ولا الشبكة، وكلها ترى شموعًا مكتملة حتى لحظة التحليل فقط، فيمكن تشغيلها على التاريخ دون رؤية المستقبل.
 const DEEP = (() => {
   const VERSION = 0;
-  const PD = { nPiv: 3, gSwing: 0.75, g4: 12, g1: 12, g15: 12, gTot: 60, gSlMin: 0.6, gSlMax: 4, gSlPct: 8, gTp1: 1, gRR: 1.3, gChase: 1.5, xTrackDays: 7, xDelay: 1.5 };
+  const PD = { nPiv: 3, gSwing: 0.75, g4: 12, g1: 12, g15: 12, gTot: 60, gSlMin: 0.6, gSlMax: 4, gSlPct: 8, gTp1: 1, gRR: 1.3, gChase: 1.5, xTrackDays: 0, xDelay: 1.5, xEvt: 1.5, xRepl: 1, xSim: 1, nSimH: 12, nSimMin: 8, nSimAge: 6, tSimMv: 3, tSimK: 0.5, tSimSkew: 0.65 };
   const PI = [
     ['nPiv', 'N_pivot: شموع تأكيد القمة أو القاع من كل جانب', 'التحليل العميق (تجريبي)'],
     ['gSwing', 'T_swing: أقل حركة تُعدّ قمة أو قاعًا (× ATR)'],
     ['g4', 'حد درجة 4H من 25'], ['g1', 'حد درجة 1H من 25'], ['g15', 'حد درجة 15m من 25'], ['gTot', 'حد الدرجة الكلية من 100'],
     ['gSlMin', 'أقرب وقف خسارة مقبول (× ATR على 1H)'], ['gSlMax', 'أبعد وقف خسارة مقبول (× ATR على 1H)'], ['gSlPct', 'أبعد وقف خسارة بالنسبة المئوية'],
     ['gTp1', 'أقل مساحة للهدف الأول (× المخاطرة)'], ['gRR', 'أقل عائد إلى مخاطرة مركّب'], ['gChase', 'أقصى امتداد عن نقطة الدخول (× ATR على 15m)'],
-    ['xTrackDays', 'أيام تتبع الإشارة في الظل قبل إنهائها'], ['xDelay', 'التأخر: مضاعف المدة المتوقعة للهدف الأول'],
+    ['xTrackDays', 'أيام تتبع الإشارة قبل إنهائها بالمدة (0 = بلا حد زمني: لا عمر ثابت للإشارة، وتنتهي بالهدف أو الوقف أو الإبطال أو تغير هيكلي)'], ['xDelay', 'التأخر: مضاعف المدة المتوقعة للهدف الأول'],
+    ['xEvt', 'إعادة التحليل بحدث سعري: انحراف السعر الحي عن آخر تحليل (× ATR على 15m) للعملات المراقبة (0 = معطّل)'],
+    ['xRepl', 'استبدال الإشارة النشطة بفرصة جديدة بعد تغير السوق: 1 = مفعّل، 0 = معطّل. تُغلق القديمة بسعر اللحظة وتصدر جديدة، ولا تُعدَّل القديمة لتلائم السعر'],
+    ['xSim', 'التوافق/التشابه التاريخي: 1 = يُحسب كمعلومة مساعدة، 0 = معطّل. لا يدخل أي بوابة ولا الدرجة في الحالتين', 'التوافق/التشابه التاريخي (معلومة مساعدة، تجريبي)'],
+    ['nSimH', 'أفق النتيجة بعد الحالة المشابهة (ساعات)'], ['nSimMin', 'أقل عدد حالات مشابهة مستقلة قبل أن يُحكم (وإلا ⚪ لا يوجد تشابه كافٍ)'],
+    ['nSimAge', 'إعادة حساب التشابه كل كم ساعة'], ['tSimMv', 'حد حركة 24 ساعة القوية (× ATR على 1H)'],
+    ['tSimK', 'حد الحركة ذات المعنى بعد الحالة (× √الأفق × ATR على 1H)'], ['tSimSkew', 'نسبة الحالات المتفقة المطلوبة لـ🟢 أو 🔴 (0 إلى 1)'],
   ];
   const TFS = ['15m', '1h', '4h'];
   const GATES = ['الأهلية والبيانات', 'اتجاه 4H', 'تأكيد 1H', 'تأكيد 15m', 'وقف الخسارة', 'مساحة الأهداف', 'المخاطرة مقابل العائد', 'عدم مطاردة السعر'];
@@ -18,6 +24,8 @@ const DEEP = (() => {
   const MIN = { c4: 60, c1: 60, c15: 100 };
 
   const fin = Number.isFinite;
+  // مدة مقروءة: دقائق ثم ساعات ثم أيام.
+  const since = ms => ms < 5400e3 ? Math.max(1, Math.round(ms / 60e3)) + ' دقيقة' : ms < 48 * 36e5 ? (ms / 36e5).toFixed(1) + ' ساعة' : (ms / 864e5).toFixed(1) + ' يوم';
   const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN;
   const median = a => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -165,6 +173,16 @@ const DEEP = (() => {
     for (const v of s) if (!out.length || v - out.at(-1) > gap) out.push(v);
     return out;
   }
+  // نفس التجميع بعينه لكن مع تذكّر الإطارات التي جاءت منها قمم كل منطقة (4H وأو 1H وأو 15m)، ليُعرف سبب كل هدف (المواصفات d2 §27).
+  // قيمة المنطقة هي أدنى قمة فيها كما في zones تمامًا، فلا تتغير الأرقام.
+  function zonesTf(items, gap) {
+    const s = [...items].sort((x, y) => x.p - y.p), out = [];
+    for (const v of s) if (!out.length || v.p - out.at(-1).p > gap) out.push({ p: v.p, tfs: new Set([v.tf]) }); else out.at(-1).tfs.add(v.tf);
+    return out.map(z => ({ p: z.p, tf: ['4H', '1H', '15m'].filter(t => z.tfs.has(t)).join('+') }));
+  }
+  // نص سبب الهدف من بياناته المسجلة وقت الخطة؛ يُحفظ مع الإشارة نصًّا فلا يتغير بتغير الشيفرة لاحقًا.
+  const tpWhy = w => !w ? '' : w.k === 'proj' ? (w.f === 1 ? 'إسقاط حجم آخر موجة صاعدة على 1H كاملًا (لا مقاومة قريبة)' : 'إسقاط نصف حجم آخر موجة صاعدة على 1H (لا مقاومة قريبة)')
+    : `مقاومة سابقة على ${String(w.tf || '').split('+').join(' و') || 'الأطر الثلاثة'}`;
 
   // سيناريو الدخول على 15m: ارتداد من دعم، اختراق، اختراق ثم إعادة اختبار، أو استمرار بعد تصحيح ضحل.
   function scenario(c, E20, E50, A, piv) {
@@ -234,12 +252,12 @@ const DEEP = (() => {
     const invLow = sc.k !== 'none' && fin(sc.low) && sc.low < px ? sc.low : fin(lv.sup) && lv.sup < px ? lv.sup : px - 1.5 * a1;
     const sl = invLow - 0.3 * a1, risk = px - sl;
     if (!(risk > 0)) return null;
-    const tps = []; let proj = false;
-    for (const x of lv.res) { if (x > px + 0.5 * a1 && x <= px * 1.3 && (!tps.length || x - tps.at(-1) >= 0.5 * a1)) tps.push(x); if (tps.length === 3) break; }
-    if (!tps.length && leg1 > 0) { proj = true; tps.push(px + 0.5 * leg1, px + leg1); }
+    const tps = [], tpw = []; let proj = false;
+    for (let i = 0; i < lv.res.length; i++) { const x = lv.res[i]; if (x > px + 0.5 * a1 && x <= px * 1.3 && (!tps.length || x - tps.at(-1) >= 0.5 * a1)) { tps.push(x); tpw.push({ k: 'res', tf: lv.resTf?.[i] ?? '' }); } if (tps.length === 3) break; }
+    if (!tps.length && leg1 > 0) { proj = true; tps.push(px + 0.5 * leg1, px + leg1); tpw.push({ k: 'proj', f: 0.5 }, { k: 'proj', f: 1 }); }
     const rr = tps.map(x => (x - px) / risk);
     const rrMix = rr.length >= 2 ? 0.6 * rr[0] + 0.4 * rr[1] : (rr[0] ?? 0);
-    return { entry: px, zone: [Math.max(invLow + 0.3 * a1, px - 0.4 * a15), px], sl, inv: invLow, tp: tps, rr, rrMix, risk, riskPct: 100 * risk / px, riskAtr: risk / a1, dur: tps.slice(0, 2).map(x => clamp(Math.round(((x - px) / a1) ** 2), 1, 72)), proj };
+    return { entry: px, zone: [Math.max(invLow + 0.3 * a1, px - 0.4 * a15), px], sl, inv: invLow, tp: tps, tpw, rr, rrMix, risk, riskPct: 100 * risk / px, riskAtr: risk / a1, dur: tps.slice(0, 2).map(x => clamp(Math.round(((x - px) / a1) ** 2), 1, 72)), proj };
   }
 
   // جودة الصفقة (25): منطقية الوقف 6 + الوصول للأهداف 5 + العائد/المخاطرة 5 + كفاءة المخاطرة 4 + جودة الخطة 5.
@@ -265,11 +283,11 @@ const DEEP = (() => {
       const px = fin(price) ? price : c15.at(-1).c;
       const a4 = score4(c4h, P), a1 = score1(c1h, P), pre = prep15(c15, P);
       // مقاومات وداعمات من آخر قمم وقيعان على 4H و1H و15m
-      const highs = [...a4.S.hs, ...a1.S.hs].map(p => p.p).concat(pre.piv.filter(p => p.k === 'H').map(p => p.p));
+      const highs = [...a4.S.hs.map(p => ({ p: p.p, tf: '4H' })), ...a1.S.hs.map(p => ({ p: p.p, tf: '1H' })), ...pre.piv.filter(p => p.k === 'H').map(p => ({ p: p.p, tf: '15m' }))];
       const lows = [...a4.S.ls, ...a1.S.ls].map(p => p.p).concat(pre.piv.filter(p => p.k === 'L').map(p => p.p));
       const a15v = pre.A.at(-1), a1v = a1.ind.a, a4v = a4.ind.a;
-      const res = zones(highs.filter(h => h > px * 1.001), 0.4 * a1v), sup = lows.filter(l => l < px);
-      const lv = { res, sup: sup.length ? Math.max(...sup) : NaN };
+      const rz = zonesTf(highs.filter(h => h.p > px * 1.001), 0.4 * a1v), sup = lows.filter(l => l < px);
+      const lv = { res: rz.map(z => z.p), resTf: rz.map(z => z.tf), sup: sup.length ? Math.max(...sup) : NaN };
       const a15 = score15(c15, P, lv, pre);
       const sc = a15.sc;
       const leg1 = a1.S.legs.filter(l => l.up).slice(-1).map(l => l.b.p - l.a.p)[0] || 0;
@@ -320,7 +338,7 @@ const DEEP = (() => {
   function track(sig, cs, P, now) {
     const s = { ...sig, tpAt: { ...(sig.tpAt || {}) } };
     if (s.st !== 'active') return s;
-    const risk = s.px - s.sl, from = s.tchk ?? s.ref, lim = P.xTrackDays * 864e5;
+    const risk = s.px - s.sl, from = s.tchk ?? s.ref, lim = P.xTrackDays > 0 ? P.xTrackDays * 864e5 : Infinity;   // 0 = لا حد زمني (المواصفات d2 §26)
     // إن لم تغطِّ الشموع المتاحة الفترة منذ آخر فحص فهناك شموع ضاعت (الموقع كان مغلقًا طويلًا)، فلا نخمّن نتيجتها.
     const nx = cs.find(c => c.ct > from);
     if (nx && nx.ct - from > 9e5 + 2e3) { s.st = 'ended'; s.end = { k: 'lost', at: nx.ct, px: nx.o }; s.gap = true; return s; }
@@ -346,7 +364,7 @@ const DEEP = (() => {
   function signal(s, res, ref, now, mk) {
     const p = res.plan;
     return { id: `${s}-${ref}`, s, at: now, ref, px: p.entry, sl: p.sl, inv: p.inv, tp: p.tp, rr: p.rr.map(r2), rrMix: r2(p.rrMix), dur: p.dur, total: Math.round(res.total), sc: [res.s4.v, res.s1.v, res.s15.v, res.q.v].map(v => Math.round(v * 10) / 10),
-      scen: res.sc.k, why: res.reason, ver: VERSION, rp: r2(p.riskPct), mk: mk || null, st: 'active', hi: 0, mfe: 0, mae: 0, tpAt: {}, r1: null };
+      tpw: (p.tpw || []).map(tpWhy), scen: res.sc.k, why: res.reason, ver: VERSION, rp: r2(p.riskPct), mk: mk || null, st: 'active', hi: 0, mfe: 0, mae: 0, tpAt: {}, r1: null };
   }
 
   // لتشغيله على التاريخ: يأخذ شموع 15m المكتملة حتى لحظة معينة ويجمّع 1H و4H منها دون استخدام شمعة غير مكتملة.
@@ -372,30 +390,122 @@ const DEEP = (() => {
     return rows.slice(Math.max(i, rows.length - max));
   }
 
+  // التوافق/التشابه التاريخي (المواصفات d2 §20 و§37): معلومة مساعدة فقط، ليست بوابة ولا جزءًا من الدرجة ولا تحوّل Not Ready إلى Candidate (d4 §10).
+  // تقارن حالة العملة الآن (آخر إغلاق 1H) بحالاتها السابقة هي نفسها على شموع 1H طويلة بثلاث سمات متقطعة: اتجاه 4H (من إغلاقات 4H المبنية من 1H)،
+  // واتجاه 1H، وحركة 24 ساعة (قوية صاعدة / هادئة / قوية هابطة بوحدات ATR). ثم تعدّ ما حدث بعد كل حالة مشابهة خلال nSimH ساعة (حركة ذات معنى صعودًا أو هبوطًا أو لا).
+  // الساعات المتجاورة في الحالة نفسها تُعدّ حالة واحدة ويُحسب أثر أولها، فلا يتضخم العدد بتكرار متصل. لا تُستخدم إلا شموع مكتملة حتى كل نقطة، فلا تسرب من المستقبل.
+  // كل حد هنا تجريبي ولم يُختبر، وقيمة هذا العامل نفسها لم تثبت (d2 §37)؛ لذلك يُخزَّن ويُعرض ولا يؤثر في أي قرار.
+  const SIMLAB = { up: '🟢 توافق تاريخي صاعد', down: '🔴 توافق تاريخي هابط', mixed: '🟡 توافق مختلط', na: '⚪ لا يوجد تشابه كافٍ' };
+  function similar(rows, P = PD) {
+    const H = Math.max(1, Math.round(P.nSimH ?? PD.nSimH)), min = P.nSimMin ?? PD.nSimMin, skew = P.tSimSkew ?? PD.tSimSkew, K = P.tSimK ?? PD.tSimK, MV = P.tSimMv ?? PD.tSimMv;
+    const c = tail((rows || []).filter(r => r && r.closed !== false), 36e5, 1500), n = c.length - 1;
+    const none = why => ({ st: 'na', n: 0, up: 0, dn: 0, flat: 0, H, hours: c.length, why });
+    if (c.length < 260 + H) return none('تاريخ 1H المتصل غير كافٍ (' + c.length + ' ساعة من ' + (260 + H) + ')');
+    const cl = c.map(r => r.c), E20 = ema(cl, 20), E50 = ema(cl, 50), A = atr(c, 14), b4 = [];
+    for (let i = 0; i < c.length; i++) if (c[i].t % 144e5 === 108e5) b4.push({ i, c: c[i].c });   // آخر ساعة في كل نافذة 4H: إغلاقها هو إغلاق 4H
+    const c4 = b4.map(x => x.c), F20 = ema(c4, 20), F50 = ema(c4, 50);
+    const dir = (px, a, b, a5) => px > a && a > b && a > a5 ? 1 : px < a && a < b && a < a5 ? -1 : 0;
+    const state = new Array(c.length).fill(null);
+    for (let i = 54, k = -1; i < c.length; i++) {
+      while (k + 1 < b4.length && b4[k + 1].i <= i) k++;
+      if (k < 5 || !fin(F50[k]) || !fin(F20[k - 5]) || !fin(E50[i]) || !fin(E20[i - 5]) || !(A[i] > 0)) continue;
+      const mv = (cl[i] - cl[i - 24]) / A[i];
+      state[i] = { t4: dir(cl[i], F20[k], F50[k], F20[k - 5]), t1: dir(cl[i], E20[i], E50[i], E20[i - 5]), m: mv >= MV ? 1 : mv <= -MV ? -1 : 0 };
+    }
+    const cur = state[n];
+    if (!cur) return none('حالة العملة الحالية غير محسوبة (شموع غير كافية)');
+    const th = K * Math.sqrt(H), out = [];
+    let last = -1e9;
+    for (let i = 0; i <= n - H; i++) {
+      const s = state[i];
+      if (!s || s.t4 !== cur.t4 || s.t1 !== cur.t1 || s.m !== cur.m) continue;
+      if (i - last > H) { const f = (cl[i + H] - cl[i]) / A[i]; out.push(f >= th ? 1 : f <= -th ? -1 : 0); }
+      last = i;
+    }
+    const up = out.filter(v => v > 0).length, dn = out.filter(v => v < 0).length, m = out.length, res = { st: 'na', n: m, up, dn, flat: m - up - dn, H, hours: c.length, cur };
+    if (m < min) res.why = 'حالات مشابهة مستقلة قليلة (' + m + ' من ' + min + ')';
+    else res.st = up / m >= skew ? 'up' : dn / m >= skew ? 'down' : 'mixed';
+    return res;
+  }
+
+  // هل تراجع التحليل عند بوابة 4H أو 1H؟ was: آخر حالة محفوظة، prev: آخر نتيجة في الذاكرة (قد تغيب بعد إعادة التحميل)، res: النتيجة الجديدة.
+  // من دخول إلى مراقبة/لا صفقة، أو من مراقبة إلى لا صفقة، أو من مراقبة ببوابة متقدمة إلى مراقبة عند بوابة 2 أو 3. تحسّن البوابة أو بقاؤها لا يُعدّ ضعفًا.
+  const weakened = (was, prev, res) => ['enter', 'watch'].includes(was) && ['none', 'watch'].includes(res.status) && [2, 3].includes(res.gate)
+    && (was === 'enter' || res.status === 'none' || (prev?.status === 'watch' && (prev.gate ?? 0) > res.gate));
+
+  // دورة حياة الإشارة النشطة (المواصفات d2 §26): لا عمر زمني ثابت. تبقى 🟢 فعالة ما دامت بنية 4H و1H سليمة، وتصير 🟡 تحت المراقبة عند ضعف جزئي فيهما،
+  // وتنتهي 🔴 عند تغير هيكلي: 4H هابط أو مكسور، أو انعكاس واضح على 1H. تعطل البيانات (na) لا يغيّر شيئًا، ولا تُنهي إشارةً قائمة نتيجةُ 15m أو مساحة الهدف
+  // (هذه شروط دخول جديد لا شروط بقاء). نفس القاعدة تُستعمل في الاختبار التاريخي، فيبقى القياس متسقًا مع الموقع الحي.
+  function lifecycle(sig, res) {
+    if (!sig || sig.st !== 'active' || !res || res.status === 'na') return null;
+    if (res.status === 'none' && [2, 3].includes(res.gate)) return { act: 'end', k: 'struct', gate: res.gate, why: res.reason };
+    if (res.status === 'watch' && [2, 3].includes(res.gate)) return { act: 'weak', gate: res.gate, why: res.cond ? `${res.reason} — المطلوب: ${res.cond}` : res.reason };
+    return { act: 'ok' };
+  }
+  // يطبّق القرار على الإشارة ويعيدها جديدة (لا يعدّل الأصل). المركز الأصلي المسجل لا يُمس: يُضاف عليه علم الضعف أو نهاية.
+  function applyLife(sg, res, now) {
+    const lc = lifecycle(sg, res);
+    if (!lc) return { sig: sg, lc: null };
+    if (lc.act === 'ok') { if (!sg.weak) return { sig: sg, lc }; const { weak, ...rest } = sg; return { sig: rest, lc }; }
+    if (lc.act === 'weak') return { sig: { ...sg, weak: { at: sg.weak?.at ?? now, gate: lc.gate, why: lc.why } }, lc: { ...lc, fresh: !sg.weak } };
+    const px = Number.isFinite(res.price) ? res.price : sg.px, { weak, ...rest } = sg, risk = sg.px - sg.sl;
+    return { sig: { ...rest, st: 'ended', end: { k: 'struct', at: now, px }, r1: rest.r1 ?? (risk > 0 ? (px - sg.px) / risk : null) }, lc };
+  }
+
+  // العملات التي يجب إعادة تحليلها الآن بحدث سعري (المواصفات d2 §22 «تغير هيكلي: إعادة التحليل الكامل»): مراقبة مشددة (صفقة مفتوحة، إشارة نشطة، مفضلة،
+  // أو «مراقبة» بشرط ناقص)، وانحرف سعرها الحي عن سعر آخر تحليل بمقدار xEvt × ATR(15m). بينهما فاصل أدنى لكل عملة. الصفر يعطّل. قيمة تجريبية.
+  function eventDue(S, LIVE, now, gap = 60e3) {
+    const k = S.P?.xEvt;
+    if (!(k > 0)) return [];
+    const hot = new Set([...(S.trades || []).filter(t => t.st === 'open').map(t => t.s), ...(S.sigs || []).filter(g => g.st === 'active').map(g => g.s), ...Object.keys(S.fav || {}).filter(s => S.fav[s])]);
+    for (const s in S.dlast || {}) if (S.dlast[s] === 'watch') hot.add(s);
+    LIVE.evtAt ??= {};
+    const out = [];
+    for (const s of hot) {
+      const d = LIVE.da?.[s], p = LIVE.tick?.[s]?.p, a = d?.ind?.a15;
+      if (S.mine?.[s] !== 'approved' || !d || d.status === 'na' || !(p > 0) || !(d.price > 0) || !(a > 0) || now - (LIVE.evtAt[s] || 0) < gap) continue;
+      if (Math.abs(p - d.price) >= k * a) out.push(s);
+    }
+    return out;
+  }
+
   // تشغيل التحليل على عملات النطاق: يعيد التحليل عند إغلاق شمعة 15m جديدة فقط، وينشئ الإشارات ويتتبعها. يعيد أحداثًا للتنبيهات.
   function run(S, LIVE, scope, now = Date.now()) {
     const P = S.P, ev = [];
     LIVE.da ??= {}; S.sigs ??= []; S.dlast ??= {}; S.dlog ??= [];
     const pk = JSON.stringify(PI.map(([k]) => P[k])) + P.tLiq;
+    const lim = (P.ageDeep ?? 90) * 1e3;
+    LIVE.evt ??= {};
+    const nw = {};   // فرص دخول على عملات لها إشارة نشطة: تُفحص للاستبدال بعد حسم تتبع القديمة (المواصفات d2 §26)
     for (const s of scope) {
       if (S.mine[s] !== 'approved') continue;
       const q = LIVE.q[s], f = LIVE.f[s];
-      const okData = !!q && TFS.every(tf => q[tf]?.state === 'Valid');
+      // حداثة التحليل العميق حدّها مستقل (ageDeep). أول إطار لا يصلح هو الحالة المانعة وسببها، ولا يُحكم على بقية الأطر بسببه (المواصفات d5 §7).
+      const badTf = q ? TFS.find(tf => !BN.usable(q[tf], lim)) : null, okData = !!q && !badTf;
       const liqOk = !!f && f.liq >= P.tLiq;
       const ok = okData && liqOk;
-      const why = !q ? 'لم تصل البيانات بعد' : !okData ? 'بيانات أحد الأطر غير صالحة' : !f ? 'لا توجد ميزات Fast Scan' : !liqOk ? 'السيولة أقل من الحد التجريبي' : '';
-      const key = okData ? q['15m'].closed.at(-1).ct : 0, prev = LIVE.da[s];
-      if (prev && prev.key === key && prev.pk === pk && prev.ok === ok) continue;
+      const bq = badTf && q[badTf];
+      const why = !q ? 'لم تصل البيانات بعد' : !okData ? `بيانات ${badTf}: ${bq?.state ?? 'Unavailable'}${bq?.issues?.[0] ? ' — ' + bq.issues[0] : ''}${bq?.last ? ` (آخر شمعة مكتملة قبل ${since(now - bq.last)})` : ''}` : !f ? 'لا توجد ميزات Fast Scan' : !liqOk ? 'السيولة أقل من الحد التجريبي' : '';
+      const key = okData ? q['15m'].closed.at(-1).ct : 0, prev = LIVE.da[s], evt = !!LIVE.evt[s];
+      if (prev && prev.key === key && prev.pk === pk && prev.ok === ok && !evt) { if (prev.status === 'na' && !okData) prev.reason = why; continue; }
       const res = okData ? analyze({ c15: q['15m'].closed, c1h: q['1h'].closed, c4h: q['4h'].closed, P, price: LIVE.tick[s]?.p, ok, why }) : { v: VERSION, status: 'na', gate: 1, reason: why };
+      // تعطل البيانات لا يمحو آخر تحليل صالح: يبقى معروضًا كقديم بوضوح (المواصفات d5 §6)، ولا يُعدَّل سجله.
+      if (!okData && prev) { const g = prev.status !== 'na' ? prev : prev.lastGood; if (g) res.lastGood = { status: g.status, total: g.total ?? null, at: g.at, price: g.price ?? null, reason: g.reason || '', cond: g.cond || '', gate: g.gate ?? 0 }; }
       Object.assign(res, { key, pk, ok, at: now });
+      delete LIVE.evt[s];
       LIVE.da[s] = res;
       const was = S.dlast[s];
       if (was !== res.status) {
         S.dlast[s] = res.status;
-        // ps: نسخة المعلمات التي أنتجت هذا الانتقال، وv: إصدار صيغ التحليل، وtot: الدرجة وقتها (المواصفات §6).
-        S.dlog.push({ s, at: now, from: was || null, to: res.status, gate: res.gate, why: res.cond || res.reason, tot: Number.isFinite(res.total) ? Math.round(res.total) : null, ps: LIVE.ps, v: VERSION }); S.dlog = S.dlog.slice(-800);
+        // ps: نسخة المعلمات التي أنتجت هذا الانتقال، وv: إصدار صيغ التحليل، وtot: الدرجة وقتها، وr: سبب إعادة التحليل (إغلاق شمعة أو حدث سعري) (المواصفات §6).
+        S.dlog.push({ s, at: now, from: was || null, to: res.status, gate: res.gate, why: res.cond || res.reason, tot: Number.isFinite(res.total) ? Math.round(res.total) : null, ps: LIVE.ps, v: VERSION, r: evt ? 'event' : 'close', ...(LIVE.sim?.[s] && !LIVE.sim[s].err ? { sm: LIVE.sim[s].st } : {}) }); S.dlog = S.dlog.slice(-800);
         if (was && res.status === 'watch') ev.push({ k: 'watch', s, why: res.cond || res.reason, status: 'watch' });
       }
+      // ضعف في صفقة مفتوحة (المواصفات d2 §30): تراجع التحليل عند بوابة 4H أو 1H دون أن يتحقق وقف صفقتك: من دخول إلى مراقبة/لا صفقة،
+      // أو من مراقبة إلى لا صفقة، أو من مراقبة عند بوابة متقدمة إلى مراقبة عند بوابة 2 أو 3 (لا تغيّر في الحالة هنا فلا يُسجَّل انتقال). تنبيه مراجعة لا أمر خروج.
+      const pos = (S.trades || []).some(t => t.s === s && t.st === 'open') ? 'trade' : (S.sigs || []).some(g => g.s === s && g.st === 'active' && ['yes', 'nodetail'].includes(execOf(S, g.id))) ? 'sig' : null;
+      if (okData && pos && weakened(was, prev, res))
+        ev.push({ k: 'weak', s, pos, why: res.cond ? `${res.reason} — المطلوب: ${res.cond}` : res.reason, status: res.status, gate: res.gate });
       const act = S.sigs.find(x => x.s === s && x.st === 'active');
       const cool = S.sigs.some(x => x.s === s && x.end && now - x.end.at < 2 * 3600e3);
       if (res.status === 'enter' && !act && !cool && okData) {
@@ -403,11 +513,18 @@ const DEEP = (() => {
         if (LIVE.ps) sg.ps = LIVE.ps;
         S.sigs.push(sg);
         ev.push({ k: 'new', s, why: sg.why, sig: sg.id, status: 'enter' });
-      }
+      } else if (res.status === 'enter' && act && okData && res.plan && P.xRepl > 0) nw[s] = { res, key, weak: !!act.weak };
     }
     // تتبع الإشارات النشطة، وتُحسم دائمًا حتى لو خرجت عملتها من النطاق
     // نسخة المعلمات التي حسمت الإشارة تُحفظ مع نهايتها، فنتيجتها تُنسب لما أنتجها.
-    const stamp = g => { if (g.st === 'ended' && g.end && LIVE.ps && !g.end.ps) g.end = { ...g.end, ps: LIVE.ps }; return g; };
+    // وحالة السوق وقت تسجيل النهاية (mk) تُحفظ أيضًا لتفسير النتيجة بحقيقة مسجلة (المواصفات d2 §31)، ولا تُعدَّل بعد ذلك.
+    const stamp = g => {
+      if (g.st === 'ended' && g.end) {
+        if (LIVE.ps && !g.end.ps) g.end = { ...g.end, ps: LIVE.ps };
+        if (!('mk' in g.end)) g.end = { ...g.end, mk: S.ms?.st ?? null };
+      }
+      return g;
+    };
     S.sigs = S.sigs.map(sg => {
       if (sg.st !== 'active') return sg;
       if (S.mine[sg.s] !== 'approved') return stamp({ ...sg, st: 'ended', end: { k: 'rm', at: now, px: sg.px } });
@@ -420,6 +537,31 @@ const DEEP = (() => {
       else if (nx.late && !sg.late) ev.push({ k: 'late', s: sg.s, sig: sg.id, why: 'late', sigObj: nx });
       return nx;
     });
+    // دورة الحياة بعد حسم الشموع: SL أو هدف على شمعة مكتملة هو النتيجة الأصلية ويسبق تقدير البنية (المواصفات d2 §26).
+    S.sigs = S.sigs.map(sg => {
+      if (sg.st !== 'active' || S.mine[sg.s] !== 'approved') return sg;
+      const { sig, lc } = applyLife(sg, LIVE.da?.[sg.s], now);
+      if (!lc) return sg;
+      if (sig.st === 'ended') { stamp(sig); ev.push({ k: 'end', s: sg.s, sig: sg.id, why: 'struct', sigObj: sig }); }
+      else if (lc.act === 'weak' && lc.fresh && ['yes', 'nodetail'].includes(execOf(S, sg.id))) ev.push({ k: 'weak', s: sg.s, pos: 'sig', why: lc.why, status: 'watch', gate: lc.gate });
+      return sig;
+    });
+    // فرصة جديدة بعد تغير السوق (المواصفات d2 §26): إشارة قائمة ضعفت أو تغير السوق منذ صدورها، والتحليل الحالي يعطي دخولًا بسيناريو مختلف.
+    // تُغلق القديمة بسعر اللحظة (إن لم يحسمها هدف أو وقف أو إبطال أو تغير هيكلي قبل ذلك) وتصدر الجديدة من قراءة الوضع الحالي؛ لا تُعدَّل القديمة لتلائم السعر.
+    // تغير السيناريو وحده لا يكفي (وإلا تقلبت الإشارات مع كل شمعة): لا بد من ضعف سابق أو تغير في حالة السوق عن لحظة الإصدار، وبعد الاستبدال تحمل الجديدة حالة السوق الحالية.
+    for (const s in nw) {
+      const { res, key, weak } = nw[s], old = S.sigs.find(x => x.s === s && x.st === 'active'), id = `${s}-${key}`;
+      if (!old || old.ref === key || S.sigs.some(x => x.id === id) || !res.sc || res.sc.k === old.scen) continue;
+      if (!weak && !(old.mk && S.ms?.st && old.mk !== S.ms.st)) continue;
+      const sg = signal(s, res, key, now, S.ms?.st);
+      if (LIVE.ps) sg.ps = LIVE.ps;
+      const px = Number.isFinite(res.price) ? res.price : old.px, risk = old.px - old.sl, { weak: _w, ...rest } = old;
+      const ended = stamp({ ...rest, st: 'ended', end: { k: 'repl', at: now, px, nx: sg.id }, r1: rest.r1 ?? (risk > 0 ? (px - old.px) / risk : null) });
+      S.sigs = S.sigs.map(x => x.id === old.id ? ended : x);
+      S.sigs.push(sg);
+      ev.push({ k: 'end', s, sig: old.id, why: 'repl', sigObj: ended });
+      ev.push({ k: 'new', s, why: sg.why, sig: sg.id, status: 'enter' });
+    }
     S.sigs = S.sigs.slice(-400);
     return ev;
   }
@@ -428,7 +570,7 @@ const DEEP = (() => {
   // بدل إنهائها «ضائعة» بلا نتيجة. إن انقطعت الشبكة تبقى نشطة وتُعاد المحاولة في التحديث التالي. وإن رفض Binance الرمز (محذوف) أو كانت الشموع غير متصلة،
   // يبقى المنطق القديم: ضاعت. تضع النتيجة في LIVE.bf (شموع كاملة لكل رمز) وLIVE.bfWait (رموز تنتظر عودة الشبكة)، ويقرؤهما run.
   async function backfill(S, LIVE, now = Date.now()) {
-    const M15 = 9e5, lim = S.P.xTrackDays * 864e5;
+    const M15 = 9e5, lim = S.P.xTrackDays > 0 ? S.P.xTrackDays * 864e5 : Infinity;
     LIVE.bf = {}; LIVE.bfWait = {};
     for (const g of S.sigs || []) {
       if (g.st !== 'active' || S.mine[g.s] !== 'approved') continue;
@@ -449,5 +591,5 @@ const DEEP = (() => {
 
   Object.assign(PDEF, PD);
   PINFO.push(...PI);
-  return { VERSION, MIN, GATES, SEC, PD, PI, ema, atr, pivots, structure, score4, score1, score15, makePlan, analyze, track, signal, agg, tail, run, backfill, median, mean, SCN, fmt };
+  return { VERSION, MIN, GATES, SEC, PD, PI, ema, atr, pivots, structure, score4, score1, score15, makePlan, analyze, track, signal, agg, tail, run, backfill, weakened, lifecycle, applyLife, eventDue, tpWhy, zonesTf, similar, SIMLAB, median, mean, SCN, fmt };
 })();

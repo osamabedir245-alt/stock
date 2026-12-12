@@ -11,16 +11,33 @@ const BK = (() => {
   const SIGID = /^[A-Z0-9]{1,20}-\d{8,16}$/, TID = /^[A-Za-z0-9]{1,20}$/, PSID = /^ps-[0-9a-z]{1,13}$/;
   const nums = (a, n) => arr(a).slice(0, n).filter(Number.isFinite);
   const psid = v => typeof v === 'string' && PSID.test(v) ? v : null;   // رمز نسخة المعلمات المحفوظة مع السجل
+  const TFK = ['15m', '1h', '4h'], QST = ['Valid', 'Delayed', 'Incomplete', 'Insufficient', 'Invalid', 'Unavailable'], MST = ['rising', 'falling', 'mixed'];
+  // لقطة ميزات Fast Scan المحفوظة مع كل انتقال: الحركة والحجم والنشاط والسيولة والتذبذب وعلامة التطرف وسياق 1H. ما لم يُسجَّل في نسخ أقدم يبقى null لا صفرًا.
+  // الحقول التي لم يسجّلها الإصدار القديم تبقى غائبة (لا تُملأ بـ null) فيعيد الاستيراد السجل كما كُتب بالضبط.
+  const fsnap = f => {
+    if (!f || typeof f !== 'object') return null;
+    const o = { mv: fn(f.mv), vr: fn(f.vr), ac: fn(f.ac), liq: fn(f.liq) };
+    if (f.rng !== undefined) o.rng = fn(f.rng);
+    if (f.ex !== undefined) o.ex = f.ex ? 1 : 0;
+    if (f.h1 !== undefined) o.h1 = f.h1 && typeof f.h1 === 'object' ? { mv: fn(f.h1.mv), vr: fn(f.h1.vr), x: f.h1.x ? 1 : 0 } : null;
+    return o;
+  };
+  const qrec = e => e && SYM.test(e.s) && TFK.includes(e.tf) && Number.isFinite(e.at) && QST.includes(e.to) && (e.from == null || QST.includes(e.from))
+    ? { s: e.s, tf: e.tf, at: e.at, from: e.from ?? null, to: e.to, mkt: fn(e.mkt), rcv: fn(e.rcv), codes: arr(e.codes).slice(0, 6).map(c => str(c, 16)), miss: Math.max(0, Math.round(fn(e.miss) ?? 0)),
+      rt: Math.max(0, Math.round(fn(e.rt) ?? 0)), dec: pick(e.dec, ['blocked', 'resumed'], null), why: str(e.why, 120), prov: str(e.prov, 20) || 'binance', ps: psid(e.ps) } : null;
+  const mrec = e => e && Number.isFinite(e.at) && MST.includes(e.to) && (e.from == null || MST.includes(e.from))
+    ? { at: e.at, from: e.from ?? null, to: e.to, n: Math.max(0, Math.round(fn(e.n) ?? 0)), up4: fn(e.up4), dn4: fn(e.dn4), up1: fn(e.up1), dn1: fn(e.dn1), su: fn(e.su), cr: fn(e.cr) } : null;
 
   const ok = {
     mine: m => Object.fromEntries(Object.entries(obj(m)).slice(0, 3000).filter(([k, v]) => SYM.test(k) && has(LISTS, v))),
     P: p => Object.fromEntries(Object.keys(PDEF).map(k => { const v = Number(obj(p)[k]); return [k, Number.isFinite(v) && v >= 0 && v < 1e13 ? (k[0] === 'n' ? Math.max(1, Math.round(v)) : v) : PDEF[k]]; })),
     log: l => arr(l).slice(-1500).filter(e => e && SYM.test(e.s) && Number.isFinite(e.at) && has(SCAN, e.to) && (e.from == null || has(SCAN, e.from)))
-      .map(e => ({ s: e.s, at: e.at, data: fn(e.data), reason: str(e.reason, 12), from: e.from ?? null, to: e.to, why: str(e.why, 140), f: e.f && typeof e.f === 'object' ? { mv: fn(e.f.mv), vr: fn(e.f.vr), ac: fn(e.f.ac), liq: fn(e.f.liq) } : null, ps: psid(e.ps) ?? undefined })),
+      .map(e => ({ s: e.s, at: e.at, data: fn(e.data), reason: str(e.reason, 12), from: e.from ?? null, to: e.to, why: str(e.why, 140), f: fsnap(e.f), ps: psid(e.ps) ?? undefined })),
     last: m => Object.fromEntries(Object.entries(obj(m)).slice(0, 3000).filter(([k, v]) => SYM.test(k) && has(SCAN, v))),
     win: w => {
       if (!w || !DAY.test(w.day) || !Array.isArray(w.members)) return null;
       return { day: w.day, at: fn(w.at) ?? 0, fill: fn(w.fill) ?? 0,
+        auto: arr(w.auto).slice(0, 12).filter(a => a && Number.isFinite(a.at)).map(a => ({ at: a.at, n: Math.max(0, Math.round(fn(a.n) ?? 0)), good: Math.max(0, Math.round(fn(a.good) ?? 0)), before: Math.max(0, Math.round(fn(a.before) ?? 0)) })),
         members: w.members.slice(0, 400).filter(m => m && SYM.test(m.s) && ['f', 'p', 'x'].includes(m.t) && has(CYC.WHY[m.t], m.r) && has(SCAN, m.st)).map(m => ({ s: m.s, t: m.t, r: m.r, st: m.st, it: fn(m.it) ?? 0 })),
         drop: arr(w.drop).slice(0, 400).filter(d => d && SYM.test(d.s) && has(CYC.DROP, d.r)).map(d => ({ s: d.s, r: d.r })) };
     },
@@ -40,24 +57,29 @@ const BK = (() => {
     sig: g => {
       if (!g || typeof g.id !== 'string' || !SIGID.test(g.id) || !SYM.test(g.s) || !(g.px > 0) || !(g.sl > 0) || !Number.isFinite(g.at) || !Number.isFinite(g.ref)) return null;
       const tp = nums(g.tp, 3), o = { id: g.id.slice(0, 60), s: g.s, at: g.at, ref: g.ref, px: g.px, sl: g.sl, inv: fn(g.inv) ?? g.sl, tp, rr: nums(g.rr, 3), rrMix: fn(g.rrMix), dur: nums(g.dur, 2), total: fn(g.total) ?? 0,
-        sc: nums(g.sc, 4), scen: pick(g.scen, Object.keys(DEEP.SCN), 'none'), why: str(g.why, 160), ver: fn(g.ver) ?? 0, rp: fn(g.rp), mk: pick(g.mk, ['rising', 'falling', 'mixed'], null),
+        sc: nums(g.sc, 4), scen: pick(g.scen, Object.keys(DEEP.SCN), 'none'), why: str(g.why, 160), ver: fn(g.ver) ?? 0, rp: fn(g.rp), mk: pick(g.mk, ['rising', 'falling', 'mixed'], null), ...(g.tpw !== undefined ? { tpw: arr(g.tpw).slice(0, 3).map(t => str(t, 90)) } : {}),
         st: g.st === 'ended' ? 'ended' : 'active', hi: Math.min(tp.length, Math.max(0, fn(g.hi) ?? 0)), mfe: fn(g.mfe) ?? 0, mae: fn(g.mae) ?? 0, r1: fn(g.r1), tchk: fn(g.tchk) ?? undefined,
         tpAt: Object.fromEntries(Object.entries(obj(g.tpAt)).filter(([k, v]) => /^[123]$/.test(k) && Number.isFinite(v))), late: !!g.late, amb: !!g.amb, ps: psid(g.ps) ?? undefined, gap: g.gap ? true : undefined };
+      if (o.st === 'active' && g.weak && Number.isFinite(g.weak.at)) o.weak = { at: g.weak.at, gate: [2, 3].includes(g.weak.gate) ? g.weak.gate : 3, why: str(g.weak.why, 200) };
       if (!o.tp.length || !o.dur.length || o.rr.length !== o.tp.length) return null;
-      if (o.st === 'ended') { if (!g.end || !has(JR.END, g.end.k) || !Number.isFinite(g.end.at)) return null; o.end = { k: g.end.k, at: g.end.at, px: fn(g.end.px) ?? g.px, ps: psid(g.end.ps) ?? undefined }; }
+      if (o.st === 'ended') { if (!g.end || !has(JR.END, g.end.k) || !Number.isFinite(g.end.at)) return null; o.end = { k: g.end.k, at: g.end.at, px: fn(g.end.px) ?? g.px, ps: psid(g.end.ps) ?? undefined, ...('mk' in g.end ? { mk: pick(g.end.mk, MST, null) } : {}), ...(g.end.k === 'repl' && SIGID.test(g.end.nx) ? { nx: g.end.nx } : {}) }; }
       return o;
     },
-    dlog: l => arr(l).slice(-800).filter(e => e && SYM.test(e.s) && Number.isFinite(e.at) && has(STATUS, e.to) && (e.from == null || has(STATUS, e.from))).map(e => ({ s: e.s, at: e.at, from: e.from ?? null, to: e.to, gate: fn(e.gate) ?? 0, why: str(e.why, 160), tot: fn(e.tot) ?? undefined, ps: psid(e.ps) ?? undefined, v: fn(e.v) ?? undefined })),
+    dlog: l => arr(l).slice(-800).filter(e => e && SYM.test(e.s) && Number.isFinite(e.at) && has(STATUS, e.to) && (e.from == null || has(STATUS, e.from))).map(e => ({ s: e.s, at: e.at, from: e.from ?? null, to: e.to, gate: fn(e.gate) ?? 0, why: str(e.why, 160), tot: fn(e.tot) ?? undefined, ps: psid(e.ps) ?? undefined, v: fn(e.v) ?? undefined, r: pick(e.r, ['close', 'event'], undefined), sm: pick(e.sm, ['up', 'down', 'mixed', 'na'], undefined) })),
     dlast: m => Object.fromEntries(Object.entries(obj(m)).slice(0, 3000).filter(([k, v]) => SYM.test(k) && has(STATUS, v))),
     al: a => { const d = AL.defaults(); return { on: Object.fromEntries(AL.TYPES.map(([k, , df]) => [k, typeof obj(obj(a).on)[k] === 'boolean' && df !== -1 ? a.on[k] : d.on[k]])), sys: false }; },
     alog: l => arr(l).slice(0, 300).filter(a => a && AL.TYPES.some(([k]) => k === a.k) && Number.isFinite(a.at)).map(a => ({ id: str(a.id, 24), k: a.k, s: SYM.test(a.s) ? a.s : '', at: a.at, text: str(a.text, 300), r: a.r ? 1 : 0, go: /^[a-z0-9-]{0,30}$/.test(a.go) ? a.go : '' })),
     adk: m => Object.fromEntries(Object.entries(obj(m)).slice(0, 2000).filter(([k, v]) => k.length <= 80 && Number.isFinite(v))),
     ms: m => m && ['rising', 'falling', 'mixed'].includes(m.st) ? { st: m.st, since: fn(m.since) ?? 0, n: 0, c: m.st } : undefined,
+    qlog: l => arr(l).slice(-600).map(qrec).filter(Boolean),
+    mlog: l => arr(l).slice(-200).map(mrec).filter(Boolean),
+    // سبب استبعاد العملة بكلمات المستخدم (المواصفات d1 §اختيار العملات): اختياري ويُحفظ نصًا قصيرًا.
+    xr: m => Object.fromEntries(Object.entries(obj(m)).slice(0, 3000).filter(([k, v]) => SYM.test(k) && typeof v === 'string' && v.trim()).map(([k, v]) => [k, str(v.trim(), 120)])),
   };
 
   // السجل الدائم (قاعدة IndexedDB): كل سجل يُفحص بحقوله ومفتاحه يُعاد بناؤه من محتواه، وما لا يصح يُسقَط. الحد الأقصى لكل مخزن يمنع ملفًا ضخمًا من تعطيل المتصفح.
-  const HNAMES = ['paramsets', 'decisions', 'scans', 'analyses', 'signals', 'outcomes', 'cycles', 'alerts'];
-  const LIM = { paramsets: 5000, decisions: 100000, scans: 400000, analyses: 400000, signals: 50000, outcomes: 50000, cycles: 5000, alerts: 100000 };
+  const HNAMES = ['paramsets', 'decisions', 'scans', 'analyses', 'signals', 'outcomes', 'cycles', 'alerts', 'quality', 'market'];
+  const LIM = { paramsets: 5000, decisions: 100000, scans: 400000, analyses: 400000, signals: 50000, outcomes: 50000, cycles: 5000, alerts: 100000, quality: 400000, market: 20000 };
   const HC = {
     paramsets: r => {
       if (!r || !PSID.test(r.id) || !Number.isFinite(r.at)) return null;
@@ -68,28 +90,31 @@ const BK = (() => {
       ? { id: r.s + '@' + r.at, s: r.s, at: r.at, from: r.from ?? null, to: r.to, how: pick(r.how, ['baseline', 'user', 'bulk', 'import'], 'user') } : null,
     scans: r => r && SYM.test(r.s) && Number.isFinite(r.at) && has(SCAN, r.to) && (r.from == null || has(SCAN, r.from))
       ? { id: r.s + '@' + r.at, s: r.s, at: r.at, data: fn(r.data), reason: str(r.reason, 12) || null, from: r.from ?? null, to: r.to, why: str(r.why, 140),
-        f: r.f && typeof r.f === 'object' ? { mv: fn(r.f.mv), vr: fn(r.f.vr), ac: fn(r.f.ac), liq: fn(r.f.liq) } : null, ps: psid(r.ps) } : null,
+        f: fsnap(r.f), ps: psid(r.ps) } : null,
     analyses: r => r && SYM.test(r.s) && Number.isFinite(r.at) && has(STATUS, r.to) && (r.from == null || has(STATUS, r.from))
-      ? { id: r.s + '@' + r.at, s: r.s, at: r.at, from: r.from ?? null, to: r.to, gate: fn(r.gate) ?? 0, why: str(r.why, 160), tot: fn(r.tot), ps: psid(r.ps), v: fn(r.v) } : null,
+      ? { id: r.s + '@' + r.at, s: r.s, at: r.at, from: r.from ?? null, to: r.to, gate: fn(r.gate) ?? 0, why: str(r.why, 160), tot: fn(r.tot), ps: psid(r.ps), v: fn(r.v), r: pick(r.r, ['close', 'event'], null), sm: pick(r.sm, ['up', 'down', 'mixed', 'na'], null) } : null,
     signals: g => {
       if (!g || typeof g.id !== 'string' || !SIGID.test(g.id) || !SYM.test(g.s) || !(g.px > 0) || !(g.sl > 0) || !Number.isFinite(g.at) || !Number.isFinite(g.ref)) return null;
       const tp = nums(g.tp, 3);
       if (!tp.length) return null;
       return { id: g.id.slice(0, 60), s: g.s, at: g.at, ref: g.ref, px: g.px, sl: g.sl, inv: fn(g.inv) ?? g.sl, tp, rr: nums(g.rr, 3), rrMix: fn(g.rrMix), dur: nums(g.dur, 2), total: fn(g.total) ?? 0, sc: nums(g.sc, 4),
-        scen: pick(g.scen, Object.keys(DEEP.SCN), 'none'), why: str(g.why, 160), ver: fn(g.ver) ?? 0, rp: fn(g.rp), mk: pick(g.mk, ['rising', 'falling', 'mixed'], null), ps: psid(g.ps) };
+        scen: pick(g.scen, Object.keys(DEEP.SCN), 'none'), why: str(g.why, 160), ver: fn(g.ver) ?? 0, rp: fn(g.rp), mk: pick(g.mk, ['rising', 'falling', 'mixed'], null), ps: psid(g.ps), ...(g.tpw !== undefined ? { tpw: arr(g.tpw).slice(0, 3).map(t => str(t, 90)) } : {}) };
     },
     outcomes: o => o && typeof o.sig === 'string' && SIGID.test(o.sig) && SYM.test(o.s) && Number.isFinite(o.at) && has(JR.END, o.k)
       ? { sig: o.sig.slice(0, 60), s: o.s, at: o.at, k: o.k, px: fn(o.px), r1: fn(o.r1), mfe: fn(o.mfe) ?? 0, mae: fn(o.mae) ?? 0, hi: Math.min(3, Math.max(0, Math.round(fn(o.hi) ?? 0))),
-        tpAt: Object.fromEntries(Object.entries(obj(o.tpAt)).filter(([k, v]) => /^[123]$/.test(k) && Number.isFinite(v))), amb: !!o.amb, gap: !!o.gap, late: !!o.late, tchk: fn(o.tchk), rec: fn(o.rec) ?? o.at, ps: psid(o.ps) } : null,
+        tpAt: Object.fromEntries(Object.entries(obj(o.tpAt)).filter(([k, v]) => /^[123]$/.test(k) && Number.isFinite(v))), amb: !!o.amb, gap: !!o.gap, late: !!o.late, tchk: fn(o.tchk), rec: fn(o.rec) ?? o.at, ps: psid(o.ps), ...(o.mk !== undefined ? { mk: pick(o.mk, MST, null) } : {}), ...(o.k === 'repl' && SIGID.test(o.nx) ? { nx: o.nx } : {}) } : null,
     cycles: c => {
       if (!c || !DAY.test(c.d)) return null;
       const o = { d: c.d, at: fn(c.at) ?? 0, fill: fn(c.fill) ?? 0, members: null, drop: null, ps: psid(c.ps) };
       if (Array.isArray(c.members)) {
         o.members = c.members.slice(0, 400).filter(m => m && SYM.test(m.s) && ['f', 'p', 'x'].includes(m.t) && has(CYC.WHY[m.t], m.r) && has(SCAN, m.st)).map(m => ({ s: m.s, t: m.t, r: m.r, st: m.st, it: fn(m.it) ?? 0 }));
         o.drop = arr(c.drop).slice(0, 400).filter(d => d && SYM.test(d.s) && has(CYC.DROP, d.r)).map(d => ({ s: d.s, r: d.r }));
+        if (c.auto !== undefined) o.auto = arr(c.auto).slice(0, 12).filter(a => a && Number.isFinite(a.at)).map(a => ({ at: a.at, n: Math.max(0, Math.round(fn(a.n) ?? 0)), good: Math.max(0, Math.round(fn(a.good) ?? 0)), before: Math.max(0, Math.round(fn(a.before) ?? 0)) }));
       } else for (const k of ['n', 'f', 'p', 'x', 'c']) o[k] = Math.max(0, Math.round(fn(c[k]) ?? 0));
       return o;
     },
+    quality: r => { const o = qrec(r); return o && { id: o.s + '|' + o.tf + '@' + o.at, ...o }; },
+    market: r => { const o = mrec(r); return o && { id: 'm@' + o.at, ...o }; },
     alerts: a => a && typeof a.id === 'string' && a.id && a.id.length <= 24 && AL.TYPES.some(([k]) => k === a.k) && Number.isFinite(a.at)
       ? { id: a.id, k: a.k, s: SYM.test(a.s) ? a.s : '', at: a.at, text: str(a.text, 300), go: /^[a-z0-9-]{0,30}$/.test(a.go) ? a.go : '' } : null,
   };
@@ -119,8 +144,9 @@ const BK = (() => {
     set('trades', arr(s.trades).slice(0, 2000).map(ok.trade).filter(Boolean));
     set('sigs', arr(s.sigs).slice(-400).map(ok.sig).filter(Boolean));
     set('dlog', ok.dlog(s.dlog)); set('dlast', ok.dlast(s.dlast)); set('al', ok.al(s.al)); set('alog', ok.alog(s.alog)); set('adk', ok.adk(s.adk)); set('ms', ok.ms(s.ms));
+    set('qlog', ok.qlog(s.qlog)); set('mlog', ok.mlog(s.mlog)); set('xr', ok.xr(s.xr));
     set('tab', pick(s.tab, Object.keys(LISTS), 'approved')); set('sort', pick(s.sort, Object.keys(SORT), 'rank')); set('flt', pick(s.flt, Object.keys(FLT), 'all')); set('ctf', pick(s.ctf, ['15m', '1h', '4h'], '15m'));
-    st.v = 2; st.halalApproved = true; st.cuApproved = true; st.welcome = false;
+    st.v = 2; st.pv = fn(s.pv) ?? 1; st.halalApproved = true; st.cuApproved = true; st.welcome = false;
     const n = k => Object.keys(st.mine).filter(x => st.mine[x] === k).length;
     const h = j.v >= 3 ? hist(j.history) : null, hs = h && Object.fromEntries(HNAMES.map(k => [k, h[k].length]));
     return { state: st, history: h, at: j.at, sum: { approved: n('approved'), external: n('external'), excluded: n('excluded'), review: n('review'), trades: st.trades.length, sigs: st.sigs.length, fav: Object.keys(st.fav).length, alerts: st.alog.length, hist: hs } };

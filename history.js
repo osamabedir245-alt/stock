@@ -34,9 +34,10 @@ const HV = (() => {
       الشموع نفسها لا تُخزَّن لأن Binance تعيدها عند الطلب. لا يُسجَّل شيء والصفحة مغلقة. وتُفتح سجلات كل عملة من صفحتها.</p>${warn}
       <div class="kvs2">${kv('قراراتك', num(c.decisions))}${kv('انتقالات Fast Scan', num(c.scans))}${kv('انتقالات التحليل العميق', num(c.analyses))}${kv('الإشارات', num(c.signals))}${kv('نتائج الإشارات', num(c.outcomes))}
         ${kv('الدورات اليومية', num(c.cycles))}${kv('صفقاتك', num(c.trades))}${kv('التنبيهات', num(c.alerts))}${kv('نسخ المعلمات', num(c.paramsets))}
+        ${kv('تغيرات جودة البيانات', num(c.quality ?? 0))}${kv('تغيرات حالة السوق', num(c.market ?? 0))}
         ${kv('أقدم فحص مسجل', ex[0] ? day(ex[0]) : '—')}${kv('بدء السجل', day(i.created))}${kv('المساحة المستخدمة', `${bytes(i.usage)} من ${bytes(i.quota)}`)}</div>
       <p style="margin-top:10px"><b>الحفظ:</b> ${per}</p>
-      <p class="muted" style="margin-top:10px">الاحتفاظ (تجريبي): انتقالات Fast Scan والتحليل والتنبيهات ${num(DB.KEEP.scans)} يومًا، وغيرها بلا حد. ${i.pending ? `بانتظار الكتابة: ${num(i.pending)}. ` : ''}${i.dropped ? `سجلات فاسدة أُسقطت: ${num(i.dropped)}. ` : ''}في Safari قد تُحذف بيانات المواقع التي لم تتفاعل معها أسبوعًا، فنزّل نسخة احتياطية بين حين وآخر.</p>
+      <p class="muted" style="margin-top:10px">الاحتفاظ (تجريبي): انتقالات Fast Scan والتحليل والتنبيهات وجودة البيانات ${num(DB.KEEP.scans)} يومًا، وغيرها بلا حد. ${i.pending ? `بانتظار الكتابة: ${num(i.pending)}. ` : ''}${i.dropped ? `سجلات فاسدة أُسقطت: ${num(i.dropped)}. ` : ''}في Safari قد تُحذف بيانات المواقع التي لم تتفاعل معها أسبوعًا، فنزّل نسخة احتياطية بين حين وآخر.</p>
       <details><summary>نسخ المعلمات (${num(i.sets.length)})</summary>
         <p class="muted">كل سجل يحمل رمز النسخة التي أنتجته، فتغيير معلمة لا يغيّر معنى السجلات القديمة.</p>
         ${table('stack', ['أول استخدام', 'الرمز', 'ما تغيّر عن السابقة'], sets, 'لا توجد نسخ بعد.')}</details>`;
@@ -49,7 +50,12 @@ const HV = (() => {
   function body(s, h) {
     const rev = a => [...a].reverse(), cut = a => rev(a).slice(0, ROWS), more = (a, n) => a.length > ROWS ? `<p class="muted">يُعرض آخر ${num(ROWS)} من ${num(a.length)}.</p>` : '';
     const out = new Map(h.outcomes.map(o => [o.sig, o]));
-    const tf = e => e.f ? `${signed(e.f.mv, 2)} · ${e.f.vr == null ? '—' : num('×' + e.f.vr)}` : '—';
+    const tf = e => e.f ? `${signed(e.f.mv, 2)} · ${e.f.vr == null ? '—' : num('×' + e.f.vr)}${e.f.ex ? ' <span class="muted">· حركة متطرفة</span>' : ''}${e.f.h1?.x ? ' <span class="muted">· يمتد إلى 1H</span>' : ''}` : '—';
+    const QS = { Valid: 'صالحة', Delayed: 'متأخرة', Incomplete: 'ناقصة', Insufficient: 'غير كافية', Invalid: 'غير صالحة', Unavailable: 'غير متاحة' };
+    const DEC = { blocked: 'منع القرار الذي يحتاجها', resumed: 'عادت وصارت صالحة' };
+    const qlab = k => esc(has(QS, k) ? QS[k] : k ?? 'أول فحص');
+    const qual = table('stack', ['وقت الفحص', 'الإطار', 'من', 'إلى', 'آخر شمعة مكتملة', 'ما حدث', 'محاولات', 'السبب'], cut(h.quality || []).map(e => ({ cells: [at(e.at), esc(e.tf), qlab(e.from), qlab(e.to), at(e.mkt),
+      esc(DEC[e.dec] || ''), e.rt ? num(e.rt) : '—', esc(e.why || '') + (e.miss ? ` <span class="muted">· ${num(e.miss)} شمعة ناقصة</span>` : '')] })), 'لا توجد تغيرات مسجلة: بيانات هذه العملة لم تتعطل منذ بدأ التسجيل.');
     const dec = table('stack', ['الوقت', 'من', 'إلى', 'كيف'], cut(h.decisions).map(e => ({ cells: [at(e.at), e.from ? lab(LISTS, e.from) : 'لم تكن مصنفة', lab(LISTS, e.to), esc(HOW[e.how] || e.how || '')] })), 'لا توجد قرارات مسجلة.');
     const scn = table('stack', ['الوقت', 'من', 'إلى', 'حركة · حجم', 'السبب', 'المعلمات'], cut(h.scans).map(e => ({ cells: [at(e.at), e.from ? lab(SCAN, e.from) : 'أول فحص', lab(SCAN, e.to), tf(e), esc(e.why || ''), tag(e.ps)] })), 'لا توجد انتقالات مسجلة بعد.');
     const ana = table('stack', ['الوقت', 'من', 'إلى', 'الدرجة', 'البوابة', 'السبب', 'المعلمات'], cut(h.analyses).map(e => ({ cells: [at(e.at), e.from ? lab(STATUS, e.from) : 'أول تحليل', lab(STATUS, e.to), e.tot == null ? '—' : num(e.tot), e.gate ? num(e.gate) : '—', esc(e.why || ''), tag(e.ps)] })), 'لا توجد انتقالات مسجلة بعد.');
@@ -66,6 +72,7 @@ const HV = (() => {
       <h2>صفقاتك</h2>${tr}${more(h.trades)}
       <h2>انتقالات Fast Scan</h2>${scn}${more(h.scans)}
       <h2>انتقالات التحليل العميق</h2>${ana}${more(h.analyses)}
+      <h2>جودة البيانات</h2><p class="muted">يُسجَّل كل تغير في حالة بيانات هذه العملة (تأخر أو نقص أو تعطل ثم عودة) بوقته ووقت آخر شمعة مكتملة وعدد محاولات إعادة الجلب. الفحص الذي لا يغيّر الحالة لا يضيف معلومة فلا يُكرَّر.</p>${qual}${more(h.quality || [])}
       <p class="muted">رمز «المعلمات» الصغير هو نسخة المعلمات وإصدارات القواعد التي أنتجت السجل؛ تفاصيلها في <a href="#prefs">الإعدادات ← السجل الدائم</a>. السجلات القديمة لا تُعدَّل بعد كتابتها، ونتيجة الإشارة في سجل منفصل عن إصدارها.</p>`;
   }
 
@@ -84,7 +91,7 @@ Object.assign(V, {
   hist(S, s) {
     if (!HV.SYMRE.test(s)) return '<a class="back" href="#home">→ كل العملات</a><h1>رمز غير صالح</h1>';
     return `<a class="back" href="#pair-${s.toLowerCase()}">→ ${esc(s)}/USDT</a><h1>السجل الدائم · ${sym(s)}</h1>
-      <p class="lead">كل ما سجّله الموقع عن هذه العملة منذ بدأ السجل: قراراتك، وانتقالات Fast Scan والتحليل العميق، والإشارات ونتائجها، وصفقاتك. يُسجَّل والصفحة مفتوحة فقط، وهو بلا سقف عدد.</p>
+      <p class="lead">كل ما سجّله الموقع عن هذه العملة منذ بدأ السجل: قراراتك، وانتقالات Fast Scan والتحليل العميق، والإشارات ونتائجها، وصفقاتك، وتغيرات جودة بياناتها. يُسجَّل والصفحة مفتوحة فقط، وهو بلا سقف عدد.</p>
       <div data-hist="${esc(s)}"><p class="muted">جارٍ قراءة السجل…</p></div>`;
   },
 });

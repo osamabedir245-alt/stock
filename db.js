@@ -5,8 +5,8 @@
 // السجلات المنظومية تُضاف ولا تُعدَّل: إعادة إضافة سجل موجود تُهمَل. الدورة اليومية ودفتر صفقاتك يُكتبان فوق نفسيهما لأنهما يتغيران.
 // لا يُسجَّل شيء والصفحة مغلقة؛ التسجيل المستمر يحتاج برنامجًا على خادم، وهذا غير مبني.
 const DB = (() => {
-  const NAME = 'spot-history', DBV = 1;
-  const KEEP = { scans: 365, analyses: 365, alerts: 365 };   // أيام الاحتفاظ (تجريبية). ما عداها بلا حد.
+  const NAME = 'spot-history', DBV = 2;   // 2: مخزنان جديدان (جودة البيانات، وسجل حالة السوق). الترقية تضيفهما ولا تمس ما سبق.
+  const KEEP = { scans: 365, analyses: 365, alerts: 365, quality: 365 };   // أيام الاحتفاظ (تجريبية). ما عداها بلا حد.
   const STORES = {
     meta: { key: 'k' },
     paramsets: { key: 'id' },
@@ -18,8 +18,10 @@ const DB = (() => {
     cycles: { key: 'd' },
     trades: { key: 'id', idx: ['s'] },
     alerts: { key: 'id', idx: ['s', 'at'] },
+    quality: { key: 'id', idx: ['s', 'at'] },
+    market: { key: 'id', idx: ['at'] },
   };
-  const HIST = ['paramsets', 'decisions', 'scans', 'analyses', 'signals', 'outcomes', 'cycles', 'alerts'];   // ما يُصدَّر؛ الصفقات مرآة لدفترك وتُعاد من الحالة
+  const HIST = ['paramsets', 'decisions', 'scans', 'analyses', 'signals', 'outcomes', 'cycles', 'alerts', 'quality', 'market'];   // ما يُصدَّر؛ الصفقات مرآة لدفترك وتُعاد من الحالة
   const SYM = /^[A-Z0-9]{1,20}$/, DAY = /^\d{4}-\d{2}-\d{2}$/;
   const clone = o => JSON.parse(JSON.stringify(o));
   const byKey = (a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
@@ -33,7 +35,7 @@ const DB = (() => {
       const r = indexedDB.open(NAME, DBV);
       r.onupgradeneeded = () => {
         const d = r.result;
-        for (const [n, def] of Object.entries(STORES)) { const s = d.createObjectStore(n, { keyPath: def.key }); for (const i of def.idx || []) s.createIndex(i, i); }
+        for (const [n, def] of Object.entries(STORES)) { if (d.objectStoreNames.contains(n)) continue; const s = d.createObjectStore(n, { keyPath: def.key }); for (const i of def.idx || []) s.createIndex(i, i); }
       };
       r.onsuccess = () => { db = r.result; db.onversionchange = () => { db.close(); db = null; }; ok(); };   // نافذة أخرى تمسح القاعدة أو تحدّثها: لا نعطلها
       r.onerror = () => no(r.error || new Error('تعذر فتح قاعدة البيانات'));
@@ -110,7 +112,7 @@ const DB = (() => {
   let backend = null, ready = false, booting = null, locked = false, queue = [], flushing = null, timer = 0, fails = 0, retryAt = 0;
   let created = 0, hintv = '', cycSig = '', dropped = 0;
   const st = { mode: 'none', why: '', err: '' };
-  const known = { scans: new Set(), analyses: new Set(), signals: new Set(), outcomes: new Set(), cycles: new Set(), alerts: new Set() };
+  const known = { scans: new Set(), analyses: new Set(), signals: new Set(), outcomes: new Set(), cycles: new Set(), alerts: new Set(), quality: new Set(), market: new Set() };
   const dec = new Map(), decAt = new Map(), psKnown = new Map(), tradeSig = new Map();
 
   function schedule(ms) {
@@ -175,12 +177,12 @@ const DB = (() => {
 
   // ---------- بناء السجلات من حالة الموقع ----------
   const pick = (o, ks) => { const r = {}; for (const k of ks) if (o[k] !== undefined) r[k] = o[k]; return r; };
-  const ISSUE = ['id', 's', 'at', 'ref', 'px', 'sl', 'inv', 'tp', 'rr', 'rrMix', 'dur', 'total', 'sc', 'scen', 'why', 'ver', 'rp', 'mk'];
+  const ISSUE = ['id', 's', 'at', 'ref', 'px', 'sl', 'inv', 'tp', 'rr', 'rrMix', 'dur', 'total', 'sc', 'scen', 'why', 'ver', 'rp', 'mk', 'tpw'];
   const issue = g => ({ ...pick(g, ISSUE), ps: g.ps ?? null });
   const outcome = (g, now) => ({ sig: g.id, s: g.s, at: g.end.at, k: g.end.k, px: g.end.px ?? null, r1: g.r1 ?? null, mfe: g.mfe ?? 0, mae: g.mae ?? 0, hi: g.hi ?? 0,
-    tpAt: g.tpAt || {}, amb: !!g.amb, gap: !!g.gap, late: !!g.late, tchk: g.tchk ?? null, rec: now, ps: g.end.ps ?? null });
+    tpAt: g.tpAt || {}, amb: !!g.amb, gap: !!g.gap, late: !!g.late, tchk: g.tchk ?? null, rec: now, ps: g.end.ps ?? null, ...('mk' in g.end ? { mk: g.end.mk ?? null } : {}), ...(g.end.nx ? { nx: g.end.nx } : {}) });
   const cycle = (w, pid) => ({ d: w.day, at: w.at ?? 0, fill: w.fill ?? 0, members: w.members.map(m => ({ s: m.s, t: m.t, r: m.r, st: m.st, it: m.it })),
-    drop: (w.drop || []).map(d => ({ s: d.s, r: d.r })), ps: pid });
+    drop: (w.drop || []).map(d => ({ s: d.s, r: d.r })), auto: (w.auto || []).map(a => ({ at: a.at, n: a.n, good: a.good, before: a.before })), ps: pid });
 
   // يضيف الجديد فقط: القوائم مرتبة زمنيًا، فنمشي من الأحدث ونقف عند أول سجل معروف. full يفحص الكل (عند البدء وبعد الاستيراد).
   function feed(list, store, key, mk, seen, full, newestFirst) {
@@ -212,7 +214,12 @@ const DB = (() => {
     feed(S.log, 'scans', e => ok(e) && e.s + '@' + e.at, e => e.at < cut ? null : ({ id: e.s + '@' + e.at, s: e.s, at: e.at, data: e.data ?? null, reason: e.reason ?? null,
       from: e.from ?? null, to: e.to, why: e.why ?? '', f: e.f ?? null, ps: e.ps ?? null }), known.scans, full, false);
     feed(S.dlog, 'analyses', e => ok(e) && e.s + '@' + e.at, e => e.at < cut ? null : ({ id: e.s + '@' + e.at, s: e.s, at: e.at, from: e.from ?? null, to: e.to,
-      gate: e.gate ?? 0, why: e.why ?? '', tot: e.tot ?? null, ps: e.ps ?? null, v: e.v ?? null }), known.analyses, full, false);
+      gate: e.gate ?? 0, why: e.why ?? '', tot: e.tot ?? null, ps: e.ps ?? null, v: e.v ?? null, r: e.r ?? null, sm: e.sm ?? null }), known.analyses, full, false);
+    // جودة البيانات (المواصفات d5 §9) وسجل حالة السوق (d2 §22): سجلان زمنيان يُضافان ولا يُعدَّلان.
+    const TFK = ['15m', '1h', '4h'];
+    feed(S.qlog, 'quality', e => ok(e) && TFK.includes(e.tf) && e.s + '|' + e.tf + '@' + e.at, e => e.at < cut ? null : ({ id: e.s + '|' + e.tf + '@' + e.at, s: e.s, tf: e.tf, at: e.at, from: e.from ?? null, to: e.to,
+      mkt: e.mkt ?? null, rcv: e.rcv ?? null, codes: Array.isArray(e.codes) ? e.codes : [], miss: e.miss ?? 0, rt: e.rt ?? 0, dec: e.dec ?? null, why: e.why ?? '', prov: e.prov ?? 'binance', ps: e.ps ?? null }), known.quality, full, false);
+    feed(S.mlog, 'market', e => ok(e, false) && 'm@' + e.at, e => ({ id: 'm@' + e.at, at: e.at, from: e.from ?? null, to: e.to, n: e.n ?? 0, up4: e.up4 ?? null, dn4: e.dn4 ?? null, up1: e.up1 ?? null, dn1: e.dn1 ?? null, su: e.su ?? null, cr: e.cr ?? null }), known.market, full, false);
     feed(S.alog, 'alerts', e => ok(e, false) && typeof e.id === 'string' && e.id, e => e.at < cut ? null : ({ id: e.id, k: e.k, s: e.s || '', at: e.at, text: e.text, go: e.go || '' }), known.alerts, full, true);
     // الإشارة تُسجَّل كما صدرت مرة واحدة، ونتيجتها في سجل منفصل حين تنتهي. لا يُعاد كتابة أيٍّ منهما.
     for (const g of S.sigs || []) {
@@ -223,7 +230,7 @@ const DB = (() => {
     // الدورة اليومية: سجل اليوم يُكتب فوق نفسه ما دام يتغير (إعادة بناء أو دفعة إضافية)، وأيام سابقة لا نملك منها إلا أعدادها تُحفظ كما هي.
     const w = S.win;
     if (w && DAY.test(w.day) && Array.isArray(w.members)) {
-      const sg = [w.day, w.at, w.members.length, w.drop?.length || 0].join('|');
+      const sg = [w.day, w.at, w.members.length, w.drop?.length || 0, w.auto?.length || 0].join('|');
       if (sg !== cycSig) { cycSig = sg; known.cycles.add(w.day); enqueue({ st: 'cycles', op: 'put', rec: cycle(w, pid) }); }
     }
     const pw = S.pw;
@@ -273,6 +280,7 @@ const DB = (() => {
       created = meta.created || Date.now();
       ready = true;
       if (fresh) for (const [k, v] of [['created', created], ['schema', DBV]]) enqueue({ st: 'meta', op: 'put', rec: { k, v } });
+      else if ((meta.schema ?? 1) < DBV) enqueue({ st: 'meta', op: 'put', rec: { k: 'schema', v: DBV } });   // قاعدة أقدم رُقّيت: تُسجَّل نسختها الجديدة
       sync(S, { full: true, baseline: fresh });
       // «رُحّل» لا يُكتب إلا إن كان في الحالة القديمة شيء فعلًا (متصفح جديد فارغ لا يُرحَّل منه شيء).
       if (fresh && queue.some(o => o.st !== 'meta' && o.st !== 'paramsets')) enqueue({ st: 'meta', op: 'put', rec: { k: 'migrated', v: { at: created, from: 'localStorage v' + (S.v ?? 0) } } });
@@ -313,8 +321,8 @@ const DB = (() => {
   async function coin(s) {
     await flushNow();
     const by = (a, b) => a.at - b.at, g = n => backend.byIndex(n, 's', s).then(a => a.sort(by));
-    const [decisions, scans, analyses, signals, outcomes, trades] = await Promise.all(['decisions', 'scans', 'analyses', 'signals', 'outcomes', 'trades'].map(g));
-    return { decisions, scans, analyses, signals, outcomes, trades };
+    const [decisions, scans, analyses, signals, outcomes, trades, quality] = await Promise.all(['decisions', 'scans', 'analyses', 'signals', 'outcomes', 'trades', 'quality'].map(g));
+    return { decisions, scans, analyses, signals, outcomes, trades, quality };
   }
 
   async function info() {
