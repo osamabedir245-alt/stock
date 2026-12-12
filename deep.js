@@ -392,24 +392,29 @@ const DEEP = (() => {
       const was = S.dlast[s];
       if (was !== res.status) {
         S.dlast[s] = res.status;
-        S.dlog.push({ s, at: now, from: was || null, to: res.status, gate: res.gate, why: res.cond || res.reason }); S.dlog = S.dlog.slice(-800);
+        // ps: نسخة المعلمات التي أنتجت هذا الانتقال، وv: إصدار صيغ التحليل، وtot: الدرجة وقتها (المواصفات §6).
+        S.dlog.push({ s, at: now, from: was || null, to: res.status, gate: res.gate, why: res.cond || res.reason, tot: Number.isFinite(res.total) ? Math.round(res.total) : null, ps: LIVE.ps, v: VERSION }); S.dlog = S.dlog.slice(-800);
         if (was && res.status === 'watch') ev.push({ k: 'watch', s, why: res.cond || res.reason, status: 'watch' });
       }
       const act = S.sigs.find(x => x.s === s && x.st === 'active');
       const cool = S.sigs.some(x => x.s === s && x.end && now - x.end.at < 2 * 3600e3);
       if (res.status === 'enter' && !act && !cool && okData) {
         const sg = signal(s, res, key, now, S.ms?.st);
+        if (LIVE.ps) sg.ps = LIVE.ps;
         S.sigs.push(sg);
         ev.push({ k: 'new', s, why: sg.why, sig: sg.id, status: 'enter' });
       }
     }
     // تتبع الإشارات النشطة، وتُحسم دائمًا حتى لو خرجت عملتها من النطاق
+    // نسخة المعلمات التي حسمت الإشارة تُحفظ مع نهايتها، فنتيجتها تُنسب لما أنتجها.
+    const stamp = g => { if (g.st === 'ended' && g.end && LIVE.ps && !g.end.ps) g.end = { ...g.end, ps: LIVE.ps }; return g; };
     S.sigs = S.sigs.map(sg => {
       if (sg.st !== 'active') return sg;
-      if (S.mine[sg.s] !== 'approved') return { ...sg, st: 'ended', end: { k: 'rm', at: now, px: sg.px } };
-      const cs = LIVE.q[sg.s]?.['15m']?.closed;
+      if (S.mine[sg.s] !== 'approved') return stamp({ ...sg, st: 'ended', end: { k: 'rm', at: now, px: sg.px } });
+      if (LIVE.bfWait?.[sg.s]) return sg;   // الشموع الناقصة لم تصل (انقطاع): نبقيها نشطة ونعيد المحاولة، ولا نحسمها بتخمين
+      const cs = LIVE.bf?.[sg.s] || LIVE.q[sg.s]?.['15m']?.closed;
       if (!cs) return sg;
-      const nx = track(sg, cs, P, now);
+      const nx = stamp(track(sg, cs, P, now));
       if (nx.st === 'ended') ev.push({ k: 'end', s: sg.s, sig: sg.id, why: nx.end.k, sigObj: nx });
       else if (nx.hi > sg.hi) ev.push({ k: 'chg', s: sg.s, sig: sg.id, why: 'tp' + nx.hi, sigObj: nx });
       else if (nx.late && !sg.late) ev.push({ k: 'late', s: sg.s, sig: sg.id, why: 'late', sigObj: nx });
@@ -419,7 +424,30 @@ const DEEP = (() => {
     return ev;
   }
 
+  // إشارة نشطة غابت عنها شموع لأن الصفحة بقيت مغلقة أطول من نافذة الشموع المجلوبة (نحو 50 ساعة): نجلب الناقص من تاريخ Binance العام
+  // بدل إنهائها «ضائعة» بلا نتيجة. إن انقطعت الشبكة تبقى نشطة وتُعاد المحاولة في التحديث التالي. وإن رفض Binance الرمز (محذوف) أو كانت الشموع غير متصلة،
+  // يبقى المنطق القديم: ضاعت. تضع النتيجة في LIVE.bf (شموع كاملة لكل رمز) وLIVE.bfWait (رموز تنتظر عودة الشبكة)، ويقرؤهما run.
+  async function backfill(S, LIVE, now = Date.now()) {
+    const M15 = 9e5, lim = S.P.xTrackDays * 864e5;
+    LIVE.bf = {}; LIVE.bfWait = {};
+    for (const g of S.sigs || []) {
+      if (g.st !== 'active' || S.mine[g.s] !== 'approved') continue;
+      const cs = LIVE.q[g.s]?.['15m']?.closed;
+      if (!cs || !cs.length) continue;
+      const from = g.tchk ?? g.ref, nx = cs.find(c => c.ct > from);
+      if (!nx || nx.ct - from <= M15 + 2e3) continue;                   // لا فجوة: المنطق العادي يكفي
+      const until = Math.min(cs[0].t, g.at + lim + 2 * M15);            // لا حاجة لما بعد انتهاء مدة التتبع
+      if (until <= from + 1) continue;
+      try {
+        const part = (await BN.history(g.s, '15m', from + 1, until)).filter(r => r.ct > from && r.ct < now && r.t < cs[0].t);   // endTime شاملة فقد تكرّر أول شمعة في النافذة
+        const all = until === cs[0].t ? part.concat(cs) : part;
+        const ok = all.length && all[0].ct - from <= M15 + 2e3 && all.every((c, i) => !i || c.t - all[i - 1].t === M15);
+        if (ok) LIVE.bf[g.s] = all;
+      } catch (e) { if (!e.bad) LIVE.bfWait[g.s] = true; }
+    }
+  }
+
   Object.assign(PDEF, PD);
   PINFO.push(...PI);
-  return { VERSION, MIN, GATES, SEC, PD, PI, ema, atr, pivots, structure, score4, score1, score15, makePlan, analyze, track, signal, agg, tail, run, median, mean, SCN, fmt };
+  return { VERSION, MIN, GATES, SEC, PD, PI, ema, atr, pivots, structure, score4, score1, score15, makePlan, analyze, track, signal, agg, tail, run, backfill, median, mean, SCN, fmt };
 })();

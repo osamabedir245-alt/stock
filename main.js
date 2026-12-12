@@ -41,7 +41,11 @@
   const save = () => {
     try { const o = {}; for (const k in S) if (!VOLATILE.includes(k)) o[k] = S[k]; localStorage.setItem(KEY, JSON.stringify(o)); LIVE.saveErr = false; }
     catch { LIVE.saveErr = true; }
+    // السجل الدائم يقارن الحالة بما عنده ويكتب الفرق؛ تعطّله لا يعطّل الموقع.
+    try { DB.sync(S); } catch (e) { console.error(e); }
   };
+  // نسخة المعلمات الحالية (تُوسَم بها سجلات الفحص والتحليل)؛ بلا سجل دائم تبقى فارغة.
+  const psid = () => { try { return DB.ps(S.P); } catch { return undefined; } };
 
   const view = document.getElementById('view');
   const nav = document.getElementById('nav');
@@ -50,10 +54,12 @@
   const need = tf => tf === '15m' ? BN.need15(S.P) : NEED[tf];
   const EV = [];   // أحداث Fast Scan التي تصير تنبيهات (Candidate جديدة لمفضلتك أو صفقاتك)
 
+  const dbWarn = () => { try { const p = DB.problem(); return p ? `<span class="dn"><b>${esc(p)}</b></span>` : ''; } catch { return ''; } };
+
   function header() {
     const B = { idle: 'لم يبدأ', connecting: 'جارٍ الاتصال', ok: 'متصل', down: 'غير متصل' }, un = AL.unread(S);
     bar.innerHTML = `<span>Binance: <b>${B[LIVE.status]}</b></span><span>آخر تحديث: <b>${clock(LIVE.updated)}</b></span><span>السعر اللحظي: <b>${clock(LIVE.px)}</b></span>
-      <span>الإنترنت: <b>${navigator.onLine ? 'متصل' : 'غير متصل'}</b></span>${LIVE.saveErr ? '<span class="dn"><b>تعذر الحفظ: امتلأت مساحة المتصفح، نزّل نسخة احتياطية</b></span>' : ''}`;
+      <span>الإنترنت: <b>${navigator.onLine ? 'متصل' : 'غير متصل'}</b></span>${LIVE.saveErr ? '<span class="dn"><b>تعذر الحفظ: امتلأت مساحة المتصفح، نزّل نسخة احتياطية</b></span>' : ''}${dbWarn()}`;
     document.title = (un ? `(${un}) ` : '') + 'تحليل ومراقبة العملات';
     const bd = document.getElementById('nav-bd');
     if (bd) { bd.textContent = un || ''; bd.hidden = !un; }
@@ -63,6 +69,7 @@
     const h = location.hash.slice(1);
     if (h.startsWith('coin-')) return ['analysis', () => V.coin(S, h.slice(5).toUpperCase())];
     if (h.startsWith('pair-')) return ['home', () => V.pair(S, h.slice(5).toUpperCase())];
+    if (h.startsWith('hist-')) return ['home', () => V.hist(S, h.slice(5).toUpperCase())];
     const page = NAV.some(([k]) => k === h) ? h : 'home';
     return [page, () => V[page](S)];
   }
@@ -71,7 +78,7 @@
     const [page, draw] = route(), un = AL.unread(S);
     nav.innerHTML = NAV.map(([k, v]) => `<a href="#${k}"${k === page ? ' aria-current="page"' : ''}>${v}${k === 'alerts' ? `<span class="bd" id="nav-bd"${un ? '' : ' hidden'}>${un || ''}</span>` : ''}</a>`).join('');
     header();
-    try { view.innerHTML = draw(); }
+    try { view.innerHTML = draw(); for (const f of AFTER) f(view, S); }   // AFTER: ما يُملأ بعد الرسم من القاعدة (غير متزامن)
     catch (e) {
       console.error(e);
       view.innerHTML = `<p class="note" role="alert"><b>تعذر عرض هذه الصفحة.</b> ${esc(e.message)}. ارجع إلى <a href="#home">المتابعة</a>؛ وإن تكرر الخطأ فنزّل نسخة احتياطية من <a href="#prefs">الإعدادات</a> ثم امسح البيانات.</p>`;
@@ -108,7 +115,7 @@
     if (prev === res.st) return;
     if (res.st === 'candidate' && prev && (S.fav[s] || JR.open(S).some(t => t.s === s))) EV.push({ k: 'cand', s });
     S.log.push({ s, at: Date.now(), data: q['15m'].last, reason: prev ? 'scheduled' : 'first', from: prev || null, to: res.st, why: res.why,
-      f: f && { mv: +f.mv.toFixed(2), vr: f.vr == null ? null : +f.vr.toFixed(2), ac: f.ac == null ? null : +f.ac.toFixed(1), liq: Math.round(f.liq) } });
+      f: f && { mv: +f.mv.toFixed(2), vr: f.vr == null ? null : +f.vr.toFixed(2), ac: f.ac == null ? null : +f.ac.toFixed(1), liq: Math.round(f.liq) }, ps: psid() });
     S.log = S.log.slice(-1500);
     S.last[s] = res.st;
   }
@@ -151,6 +158,8 @@
       const ev = EV.splice(0), now = BN.now();
       try { MKT.tick(S, LIVE, ev, now); } catch (e) { console.error(e); }
       try { CYC.tick(S, LIVE); } catch (e) { console.error(e); }   // نافذة اليوم تُبنى مرة واحدة عند أول تحديث ناجح
+      LIVE.ps = psid();
+      try { await DEEP.backfill(S, LIVE, now); } catch (e) { console.error(e); }   // شموع الإشارات النشطة الناقصة تُجلب من تاريخ Binance
       try { ev.push(...DEEP.run(S, LIVE, deepScope(), now)); } catch (e) { console.error(e); }
       try { AL.catchup(S, LIVE, now); AL.process(S, LIVE, ev, now); AL.tickCheck(S, LIVE, now); } catch (e) { console.error(e); }
       LIVE.updated = Date.now();
@@ -185,6 +194,7 @@
   const ctx = { S, KEY, save, render, refresh, approved,
     // استبدال الحالة كلها (استيراد نسخة احتياطية) مع بقاء المرجع نفسه
     replace(next) {
+      try { DB.hint('import'); } catch {}
       for (const k of Object.keys(S)) delete S[k];
       Object.assign(S, fresh(), next);
       S.msg = ''; savedV = VER; normalize();
@@ -208,6 +218,7 @@
     else if (d.move) { S.mine[d.move] = d.to; S.msg = `نُقلت ${d.move}/USDT إلى: ${LISTS[d.to]}`; if (d.to === 'approved') refresh(); }
     else if ('approveAll' in d) {
       const list = pending(S);
+      try { DB.hint('bulk'); } catch {}
       list.forEach(s => { S.mine[s] = 'approved'; });
       S.tab = 'approved'; S.msg = list.length > 12 ? `اعتمدت ${list.length} عملة.` : 'اعتمدت: ' + list.join('، ');
       refresh();
@@ -283,9 +294,12 @@
   });
   window.addEventListener('online', () => { header(); refresh(); });
   window.addEventListener('offline', header);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); poll(); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) DB.flush().catch(() => {}); else { refresh(); poll(); } });
+  window.addEventListener('pagehide', () => { DB.flush().catch(() => {}); });
   setInterval(() => { if (!document.hidden) refresh(); }, 20e3);
   setInterval(poll, 5e3);
   render();
   refresh();
+  // السجل الدائم يفتح بعد أول رسم حتى لا يؤخر الصفحة؛ ما فات كتابته قبل إغلاقها السابق يُكتب عند الفتح.
+  DB.init(S).then(paint, e => console.error(e));
 }

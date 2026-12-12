@@ -28,7 +28,8 @@ Object.assign(V, {
     if (!d) return `${back}<h1>${sym(s)}</h1><p class="note">لا يوجد تحليل لهذه العملة الآن: التحليل العميق يعمل على نافذة اليوم والمفضلة وإشاراتك وصفقاتك المفتوحة. أضفها إلى المفضلة من <a href="#pair-${s.toLowerCase()}">صفحة العملة</a>.</p>`;
     const head = `${back}<h1>${sym(s)} ${star(S, s)}</h1><p>${st(d.status)}</p><p class="lead">${esc(d.reason || '')}</p>`;
     const log = (S.dlog || []).filter(e => e.s === s).slice(-20).reverse().map(e => ({ cells: [when(e.at), e.from ? STATUS[e.from] : 'أول تحليل', STATUS[e.to], e.gate ? num(e.gate) : '—', esc(e.why || '')] }));
-    const logT = `<h2>سجل هذه العملة</h2>${table('stack', ['الوقت', 'من', 'إلى', 'البوابة', 'السبب'], log, 'لا توجد انتقالات مسجلة بعد.')}`;
+    const logT = `<h2>سجل هذه العملة</h2>${table('stack', ['الوقت', 'من', 'إلى', 'البوابة', 'السبب'], log, 'لا توجد انتقالات مسجلة بعد.')}
+      <p><a href="#hist-${s.toLowerCase()}">السجل الدائم لهذه العملة ←</a> <span class="muted">كل ما سُجّل عنها، بلا سقف عدد</span></p>`;
     if (d.status === 'na' && d.total == null) return `${head}${SHADOW}<p class="note">لا يصدر قرار الآن. ${esc(d.reason || '')}</p>${logT}`;
     const gates = DEEP.GATES.map((g, i) => {
       const n = i + 1, bad = d.gate && n === d.gate, ok = !d.gate || n < d.gate;

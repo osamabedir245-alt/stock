@@ -31,3 +31,5 @@ const rr = (v, d = 2) => v == null || !Number.isFinite(v) ? '—' : `<span class
 // سجلات الأحداث التي تُسجّلها الصفحات: click (data-act) وsubmit (id النموذج) وchange (data-chg). تُعالَج في main.js.
 const ACT = {}, FORM = {}, CHG = {};
 const V = {};
+// دوال تُستدعى بعد كل رسم لصفحة، لتملأ من السجل الدائم (غير المتزامن) ما رُسم مكانه حاضنة. تفحص أن حاضنتها ما زالت في الصفحة.
+const AFTER = [];

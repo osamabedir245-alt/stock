@@ -1,6 +1,7 @@
 // طبقة بيانات Binance Spot العامة: قراءة فقط، بلا مفاتيح API، ولا تنفذ أي أمر.
 // تحوّل بيانات المصدر إلى نموذج موحّد، ثم تفحص جودتها، ثم تحسب ميزات Fast Scan.
 const BN = (() => {
+  const VERSION = 1;   // إصدار صيغ Fast Scan (الميزات والقواعد). يُرفع عند أي تغيير فيها، ويدخل في بصمة نسخة المعلمات المحفوظة مع السجلات.
   const HOSTS = ['https://data-api.binance.vision', 'https://api.binance.com'];
   const TF = { '15m': 15 * 60e3, '1h': 60 * 60e3, '4h': 4 * 60 * 60e3 };
   const LIMIT = { '15m': 200, '1h': 120, '4h': 120 };
@@ -148,5 +149,5 @@ const BN = (() => {
     return hits.length ? { st: 'candidate', why: 'تجاوز الحد التجريبي في: ' + hits.join('، ') } : { st: 'notready', why: 'لا حركة ولا نشاط يتجاوز الحدود التجريبية' };
   }
 
-  return { TF, now, sync, listed, tickers, prices, klines, history, quality, features, scan, need15 };
+  return { VERSION, TF, now, sync, listed, tickers, prices, klines, history, quality, features, scan, need15 };
 })();
