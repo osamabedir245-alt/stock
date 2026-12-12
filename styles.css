@@ -74,7 +74,7 @@ tr[data-coin]:hover{background:var(--soft)}
 
 .split{display:flex;height:48px;border-radius:12px;overflow:hidden;font-weight:700}
 .split div{display:flex;align-items:center;padding-inline:14px;white-space:nowrap;overflow:hidden}
-.split .a{background:var(--ink);color:var(--bg)}.split .b{background:var(--yel);color:#101418}
+.split .a{background:var(--ink);color:var(--bg)}.split .b{background:var(--yel);color:#101418}.split .c{background:var(--slate);color:var(--bg)}
 
 .hb{display:grid;grid-template-columns:minmax(6em,9em) minmax(0,1fr) 3.5em;gap:12px;align-items:center;padding:7px 0}
 .hb .t{height:16px;background:var(--soft);border-radius:4px;overflow:hidden}
@@ -100,8 +100,8 @@ label.sw:last-child{border-bottom:0}
 .foot p{max-width:80ch;margin:0}
 
 @media(max-width:1100px){th,td{padding:12px 10px}}
-@media(max-width:600px){
-  table{font-size:14px}
+@media(max-width:600px){table{font-size:14px}}
+@media(max-width:920px){
   .stack thead{display:none}
   .stack tr{display:grid;padding:10px 16px;border-bottom:1px solid var(--line)}
   .stack tbody tr:last-child{border-bottom:0}
@@ -115,3 +115,49 @@ input[type=number]{width:9em;flex:none;direction:ltr}
 main a:not(.back){color:inherit;text-underline-offset:3px}
 .spark{display:block;width:100%;height:170px;color:var(--ink);margin-bottom:8px}
 .slab .price{font-size:clamp(40px,7vw,76px)}
+
+/* ===== v2: المفضلة والرسم والنماذج والتنبيهات ===== */
+select{min-height:44px;padding:8px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);max-width:100%}
+input[type=datetime-local],input[type=file]{min-height:44px;padding:8px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);max-width:100%}
+input[type=datetime-local]{direction:ltr}
+label.inl{color:var(--slate);font-size:14px;margin-inline-start:10px}
+button.star{min-height:32px;min-width:32px;padding:0 6px;border:0;background:none;color:var(--slate);font-size:20px;line-height:1;border-radius:8px;vertical-align:middle}
+button.star:hover{color:var(--ink);border:0}
+button.star[aria-pressed=true]{background:none;color:#d99a00;border:0}
+button:disabled{opacity:.5;cursor:default}
+.bd{display:inline-block;min-width:20px;padding:0 6px;margin-inline-start:6px;border-radius:99px;background:var(--r);color:#fff;font-size:12px;line-height:20px;text-align:center}
+.bd[hidden]{display:none}
+
+.chart{width:100%;margin-top:6px}
+.chart svg{display:block;width:100%;height:auto;font:11px "Manrope",system-ui,sans-serif}
+.chart text{fill:var(--slate)}
+.chart .gl{stroke:var(--line);stroke-width:1}
+.chart .u line{stroke:var(--g)}.chart .u rect{fill:var(--bg);stroke:var(--g);stroke-width:1.2}
+.chart .d line{stroke:var(--r)}.chart .d rect{fill:var(--r);stroke:var(--r)}
+.chart .op{opacity:.55}
+.chart .vb{opacity:.35}.chart .vb.u{fill:var(--g)}.chart .vb.d{fill:var(--r)}
+.chart .e20{fill:none;stroke:var(--ink);stroke-width:1.4}
+.chart .e50{fill:none;stroke:var(--slate);stroke-width:1.2;stroke-dasharray:4 3}
+.chart .lv{stroke-width:1;stroke-dasharray:5 4}.chart .lv.sl{stroke:var(--r)}.chart .lv.tp{stroke:var(--g)}.chart .lv.en{stroke:var(--ink)}
+.chart .lt{font-size:11px;font-weight:700}.chart .lt.sl{fill:var(--r)}.chart .lt.tp{fill:var(--g)}.chart .lt.en{fill:var(--ink)}
+.chart .tm{font-size:10px}
+
+.fg-wrap{margin:14px 0}
+.fg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px}
+label.f{display:grid;gap:4px;font-size:14px;color:var(--slate)}
+label.f.wide{grid-column:1/-1}
+label.f input,label.f select{width:100%;color:var(--ink)}
+.fg input[type=number]{width:100%}
+.kvs2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:0 28px}
+tr.unread{background:var(--soft)}tr.unread td{font-weight:500}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--r);margin-inline-end:8px}
+ul.plain{margin:8px 0 0;padding-inline-start:20px}
+ul.plain li{margin-bottom:4px}
+details summary{cursor:pointer;list-style:none}
+details summary::-webkit-details-marker{display:none}
+details .sub{padding:2px 12px;margin:2px 0 8px;border-inline-start:2px solid var(--line)}
+details .kv{font-size:14px}
+.ind{height:6px;border-radius:99px;background:var(--soft);overflow:hidden;margin:8px 0 12px}
+.ind i{display:block;height:100%;width:35%;background:var(--ink);animation:ind 1.4s ease-in-out infinite alternate}
+@keyframes ind{from{margin-inline-start:0}to{margin-inline-start:65%}}
+@media(prefers-reduced-motion:reduce){.ind i{animation:none;width:100%}}

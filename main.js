@@ -1,72 +1,98 @@
 {
-  const KEY = 'spot-proto-v1';
-  const NAV = [['home', 'المتابعة'], ['lists', 'قوائم العملات'], ['cycle', 'الدورة اليومية'], ['analysis', 'التحليل'],
-    ['trades', 'المضاربة'], ['alerts', 'التنبيهات'], ['stats', 'الإحصائيات'], ['prefs', 'الإعدادات']];
-  const DEMO = ['cycle', 'analysis', 'trades', 'alerts', 'stats'];
-  const LIVE_PAGES = ['home', 'lists', 'prefs'];
+  const KEY = 'spot-proto-v1', VER = 2;
+  const NAV = [['home', 'المتابعة'], ['lists', 'قوائم العملات'], ['cycle', 'الدورة اليومية'], ['analysis', 'التحليل'], ['trades', 'الصفقات'],
+    ['alerts', 'التنبيهات'], ['stats', 'الإحصائيات'], ['calib', 'المعايرة'], ['prefs', 'الإعدادات']];
+  const LIVE_PAGES = ['home', 'lists', 'cycle', 'analysis', 'trades', 'alerts', 'stats', 'prefs'];   // «المعايرة» لا تُعاد رسمها في الخلفية
   const TFS = ['15m', '1h', '4h'];
-  const demoState = () => ({ off: {}, exec: { CCC: [{ st: 'yes', at: Date.now() - 5 * 3600e3 }] } });
-  const fresh = () => ({ ...demoState(), mine: {}, P: { ...PDEF }, log: [], last: {}, tab: 'approved', msg: '' });
+  // حقول مؤقتة للواجهة لا تُحفظ: رسائل وبحث ونماذج مفتوحة وتأكيدات.
+  const VOLATILE = ['msg', 'q', 'qshow', 'imp', 'rst', 'tform', 'tclose', 'tedit', 'del'];
+  const fresh = () => ({ v: VER, mine: {}, P: { ...PDEF }, log: [], last: {}, tab: 'approved', msg: '', exec: {}, trades: [], sigs: [], dlast: {}, dlog: [],
+    fav: {}, sort: 'rank', flt: 'all', ctf: '15m', al: AL.defaults(), alog: [], adk: {}, welcome: true });
 
-  let S = fresh();
+  let S = fresh(), had = false, savedV = 0;
   try {
     const saved = JSON.parse(localStorage.getItem(KEY));
-    if (saved) {
+    if (saved && typeof saved === 'object') {
+      had = true; savedV = saved.v || 0;
       S = { ...S, ...saved, P: { ...PDEF, ...saved.P }, mine: { ...saved.mine }, log: saved.log || [], last: saved.last || {}, msg: '' };
       // رموز أضافها المستخدم في النسخة الأولى تنتقل إلى قائمته الحقيقية.
       for (const s of saved.added || []) S.mine[s] ??= saved.lists?.[s] || 'approved';
       delete S.added; delete S.lists;
+      if (saved.welcome === undefined) S.welcome = false;
     }
   } catch {}
-  // يُطبق اعتماد المستخدم مرة واحدة: لا يلغي أي تعديل يجريه بعده، ولا يعيد ما استبعده.
-  if (!S.halalApproved) {
-    for (const s of HALAL_APPROVED) if (!S.mine[s] || S.mine[s] === 'external') S.mine[s] = 'approved';
-    S.halalApproved = true;
+
+  // تهيئة بنية الحالة بعد التحميل أو الاستيراد.
+  function normalize() {
+    // نسخة بدأت بلا حالة سابقة: لا يُعتمد شيء تلقائيًا. القرار قرار صاحبها بعد مراجعة المصدر.
+    S.halalApproved = true; S.cuApproved = true;
+    // أي عملة فرز شرعي تدخل «مصدر خارجي» فقط، ولا تغيّر قرارًا سابقًا للمستخدم.
+    for (const s in HALAL) S.mine[s] ??= 'external';
+    if (savedV < 2) { S.exec = {}; delete S.off; }   // الإصدار الأول كان يحفظ بيانات عرض وهمية هنا
+    const D = AL.defaults();
+    S.al = { ...D, ...S.al, on: { ...D.on, ...S.al?.on } };
+    for (const k of ['exec', 'dlast', 'fav', 'adk']) if (!S[k] || typeof S[k] !== 'object') S[k] = {};
+    for (const k of ['trades', 'sigs', 'dlog', 'alog']) if (!Array.isArray(S[k])) S[k] = [];
+    S.v = VER;
   }
-  // اعتمد المستخدم عملات Cryptoummah كلها يوم 11 ديسمبر 2026. تُطبق مرة واحدة بالطريقة نفسها.
-  if (!S.cuApproved) {
-    for (const s in CU) if (!S.mine[s] || S.mine[s] === 'external') S.mine[s] = 'approved';
-    S.cuApproved = true;
-  }
-  // أي عملة فرز شرعي أخرى تدخل «مصدر خارجي» فقط، ولا تغيّر قرارًا سابقًا للمستخدم.
-  for (const s in HALAL) S.mine[s] ??= 'external';
-  const save = () => { try { const { msg, q, ...keep } = S; localStorage.setItem(KEY, JSON.stringify(keep)); } catch {} };
+  normalize();
+  savedV = VER;
+
+  const save = () => {
+    try { const o = {}; for (const k in S) if (!VOLATILE.includes(k)) o[k] = S[k]; localStorage.setItem(KEY, JSON.stringify(o)); LIVE.saveErr = false; }
+    catch { LIVE.saveErr = true; }
+  };
 
   const view = document.getElementById('view');
   const nav = document.getElementById('nav');
   const bar = document.getElementById('live');
   const approved = () => mine(S, 'approved');
   const need = tf => tf === '15m' ? BN.need15(S.P) : NEED[tf];
+  const EV = [];   // أحداث Fast Scan التي تصير تنبيهات (Candidate جديدة لمفضلتك أو صفقاتك)
 
   function header() {
-    const B = { idle: 'لم يبدأ', connecting: 'جارٍ الاتصال', ok: 'متصل', down: 'غير متصل' };
-    bar.innerHTML = `<span>Binance: <b>${B[LIVE.status]}</b></span><span>آخر تحديث: <b>${clock(LIVE.updated)}</b></span>
-      <span>الإنترنت: <b>${navigator.onLine ? 'متصل' : 'غير متصل'}</b></span>`;
+    const B = { idle: 'لم يبدأ', connecting: 'جارٍ الاتصال', ok: 'متصل', down: 'غير متصل' }, un = AL.unread(S);
+    bar.innerHTML = `<span>Binance: <b>${B[LIVE.status]}</b></span><span>آخر تحديث: <b>${clock(LIVE.updated)}</b></span><span>السعر اللحظي: <b>${clock(LIVE.px)}</b></span>
+      <span>الإنترنت: <b>${navigator.onLine ? 'متصل' : 'غير متصل'}</b></span>${LIVE.saveErr ? '<span class="dn"><b>تعذر الحفظ: امتلأت مساحة المتصفح، نزّل نسخة احتياطية</b></span>' : ''}`;
+    document.title = (un ? `(${un}) ` : '') + 'تحليل ومراقبة العملات';
+    const bd = document.getElementById('nav-bd');
+    if (bd) { bd.textContent = un || ''; bd.hidden = !un; }
   }
 
   function route() {
     const h = location.hash.slice(1);
-    if (h.startsWith('coin-')) return ['analysis', () => V.coin(S, h.slice(5)), true];
-    if (h.startsWith('pair-')) return ['home', () => V.pair(S, h.slice(5).toUpperCase()), false];
+    if (h.startsWith('coin-')) return ['analysis', () => V.coin(S, h.slice(5).toUpperCase())];
+    if (h.startsWith('pair-')) return ['home', () => V.pair(S, h.slice(5).toUpperCase())];
     const page = NAV.some(([k]) => k === h) ? h : 'home';
-    return [page, () => V[page](S), DEMO.includes(page)];
+    return [page, () => V[page](S)];
   }
 
   function render() {
-    const [page, draw, demo] = route();
-    nav.innerHTML = NAV.map(([k, v]) => `<a href="#${k}"${k === page ? ' aria-current="page"' : ''}>${v}</a>`).join('');
+    const [page, draw] = route(), un = AL.unread(S);
+    nav.innerHTML = NAV.map(([k, v]) => `<a href="#${k}"${k === page ? ' aria-current="page"' : ''}>${v}${k === 'alerts' ? `<span class="bd" id="nav-bd"${un ? '' : ' hidden'}>${un || ''}</span>` : ''}</a>`).join('');
     header();
-    view.innerHTML = (demo ? '<p class="note">عرض تجريبي ببيانات وهمية: يوضح شكل هذا الجزء بعد اكتمال معادلات التحليل العميق.</p>' : '') + draw();
+    try { view.innerHTML = draw(); }
+    catch (e) {
+      console.error(e);
+      view.innerHTML = `<p class="note" role="alert"><b>تعذر عرض هذه الصفحة.</b> ${esc(e.message)}. ارجع إلى <a href="#home">المتابعة</a>؛ وإن تكرر الخطأ فنزّل نسخة احتياطية من <a href="#prefs">الإعدادات</a> ثم امسح البيانات.</p>`;
+    }
   }
 
-  // تحديث في الخلفية: لا يمسح ما يكتبه المستخدم.
+  // يحدّث الأسعار والتغير والربح/الخسارة في مكانها دون إعادة رسم الصفحة، فلا يضيع ما تكتبه ولا موضع التمرير.
+  function livePaint() {
+    for (const el of view.querySelectorAll('[data-px]')) el.innerHTML = price(LIVE.tick[el.dataset.px]?.p);
+    for (const el of view.querySelectorAll('[data-chg]')) el.innerHTML = change(el.dataset.chg);
+    for (const el of view.querySelectorAll('[data-pl]')) el.innerHTML = JR.plHtml(S, el.dataset.pl);
+  }
+
+  // تحديث في الخلفية: لا يمسح ما يكتبه المستخدم ولا نموذجًا مفتوحًا ولا تفصيلًا فتحه.
   function paint() {
     header();
     const h = location.hash.slice(1) || 'home';
-    if (!LIVE_PAGES.includes(h) && !h.startsWith('pair-')) return;
+    if (!LIVE_PAGES.includes(h) && !h.startsWith('pair-') && !h.startsWith('coin-')) return;
     const a = document.activeElement;
-    if (a && view.contains(a) && a.matches('input')) return;
-    const kept = [...view.querySelectorAll('input:not([type=checkbox])')].map(i => [i.id, i.value]);
+    if ((a && view.contains(a) && a.matches('input,select,textarea')) || S.tform || S.tclose || S.tedit || S.imp || view.querySelector('details[open]')) { livePaint(); return; }
+    const kept = [...view.querySelectorAll('input:not([type=checkbox]):not([type=file]),select,textarea')].filter(i => i.id).map(i => [i.id, i.value]);
     render();
     for (const [id, v] of kept) { const el = document.getElementById(id); if (el) el.value = v; }
   }
@@ -80,6 +106,7 @@
     const res = LIVE.sc[s] = BN.scan(q['15m'], f, S.P);
     const prev = S.last[s];
     if (prev === res.st) return;
+    if (res.st === 'candidate' && prev && (S.fav[s] || JR.open(S).some(t => t.s === s))) EV.push({ k: 'cand', s });
     S.log.push({ s, at: Date.now(), data: q['15m'].last, reason: prev ? 'scheduled' : 'first', from: prev || null, to: res.st, why: res.why,
       f: f && { mv: +f.mv.toFixed(2), vr: f.vr == null ? null : +f.vr.toFixed(2), ac: f.ac == null ? null : +f.ac.toFixed(1), liq: Math.round(f.liq) } });
     S.log = S.log.slice(-1500);
@@ -91,17 +118,27 @@
     await Promise.all(Array.from({ length: Math.min(n, q.length) }, async () => { while (q.length) await fn(q.shift()); }));
   }
 
+  // عملات التحليل العميق: نافذة اليوم + المفضلة + إشاراتك النشطة + صفقاتك المفتوحة، وكلها معتمدة.
+  function deepScope() {
+    const set = new Set();
+    for (const m of S.win?.members || []) set.add(m.s);
+    for (const s in S.fav) set.add(s);
+    for (const g of S.sigs) if (g.st === 'active') set.add(g.s);
+    for (const t of JR.open(S)) set.add(t.s);
+    return [...set].filter(s => S.mine[s] === 'approved');
+  }
+
   let busy = false, again = false;
   async function refresh() {
     if (busy) { again = true; return; }
     busy = true;
     try {
       if (LIVE.status !== 'ok') { LIVE.status = 'connecting'; header(); await BN.sync(); }
-      const list = approved();
-      if (list.length) Object.assign(LIVE.tick, await BN.tickers(list));
+      const list = approved(), extra = [...new Set(JR.open(S).map(t => t.s))].filter(s => !list.includes(s)), all = [...list, ...extra];
+      if (all.length) Object.assign(LIVE.tick, await BN.tickers(all));
       LIVE.status = 'ok'; LIVE.err = '';
       const jobs = [];
-      for (const s of list) for (const tf of TFS) {
+      for (const s of all) for (const tf of list.includes(s) ? TFS : ['15m']) {
         const last = LIVE.series[s]?.[tf]?.rows.filter(r => r.closed).at(-1)?.ct ?? 0;
         if (BN.now() > last + BN.TF[tf] + 5e3) jobs.push([s, tf]);
       }
@@ -111,6 +148,11 @@
         catch (e) { (LIVE.fail[s] ??= {})[tf] = e.bad ? 'الرمز غير صالح على Binance' : 'تعذر جلب الشموع'; }
       });
       list.forEach(evaluate);
+      const ev = EV.splice(0), now = BN.now();
+      try { MKT.tick(S, LIVE, ev, now); } catch (e) { console.error(e); }
+      try { CYC.tick(S, LIVE); } catch (e) { console.error(e); }   // نافذة اليوم تُبنى مرة واحدة عند أول تحديث ناجح
+      try { ev.push(...DEEP.run(S, LIVE, deepScope(), now)); } catch (e) { console.error(e); }
+      try { AL.catchup(S, LIVE, now); AL.process(S, LIVE, ev, now); AL.tickCheck(S, LIVE, now); } catch (e) { console.error(e); }
       LIVE.updated = Date.now();
     } catch {
       LIVE.status = 'down';
@@ -121,12 +163,41 @@
     if (again) { again = false; refresh(); }
   }
 
+  // أسعار لحظية خفيفة كل بضع ثوانٍ بين تحديثين كاملين، وتُنبّه فورًا عند وصول السعر إلى وقف صفقاتك أو أهدافها.
+  let polling = false;
+  async function poll() {
+    if (polling || busy || document.hidden || LIVE.status !== 'ok') return;
+    const syms = Object.keys(LIVE.tick);
+    if (!syms.length) return;
+    polling = true;
+    try {
+      const p = await BN.prices(syms);
+      for (const s in p) if (LIVE.tick[s] && p[s] > 0) LIVE.tick[s].p = p[s];
+      LIVE.px = Date.now();
+      const n = AL.tickCheck(S, LIVE, BN.now());
+      if (n) save();
+      header(); livePaint();
+      if (n && location.hash === '#alerts' && !S.tform) render();
+    } catch {}   // عند الفشل نكتفي بالتحديث الكامل كل 20 ثانية
+    polling = false;
+  }
+
+  const ctx = { S, KEY, save, render, refresh, approved,
+    // استبدال الحالة كلها (استيراد نسخة احتياطية) مع بقاء المرجع نفسه
+    replace(next) {
+      for (const k of Object.keys(S)) delete S[k];
+      Object.assign(S, fresh(), next);
+      S.msg = ''; savedV = VER; normalize();
+      LIVE.da = {}; LIVE.sc = {}; LIVE.f = {}; LIVE.q = {};
+    } };
+
   view.addEventListener('click', e => {
     if (e.target.closest('a')) return;
     const el = e.target.closest('button,[data-go]');
     if (!el) return;
     const d = el.dataset;
     if (d.go) { location.hash = d.go; return; }
+    if (d.act) { const f = ACT[d.act]; if (f && f(ctx, d, el) !== 'skip') { save(); render(); } return; }
     if ('review' in d) { S.tab = 'external'; save(); location.hash = 'lists'; return; }
     if ('copy' in d) {
       (navigator.clipboard?.writeText(approved().join(', ')) ?? Promise.reject())
@@ -141,9 +212,8 @@
       S.tab = 'approved'; S.msg = list.length > 12 ? `اعتمدت ${list.length} عملة.` : 'اعتمدت: ' + list.join('، ');
       refresh();
     }
-    else if (d.exec) { if (execOf(S, d.exec) !== d.st) (S.exec[d.exec] ??= []).push({ st: d.st, at: Date.now() }); }
-    else if ('pdef' in d) { S.P = { ...PDEF }; approved().forEach(s => LIVE.series[s] && evaluate(s)); }
-    else if ('reset' in d) Object.assign(S, demoState());
+    else if (d.cyc) { S.msg = CYC.act(S, LIVE, d.cyc); }
+    else if ('pdef' in d) { S.P = { ...PDEF }; approved().forEach(s => LIVE.series[s] && evaluate(s)); EV.length = 0; refresh(); }
     else return;
     save(); render();
   });
@@ -153,28 +223,28 @@
   });
 
   view.addEventListener('change', e => {
-    const i = e.target.dataset.alert;
-    if (i == null) return;
-    S.off[i] = !e.target.checked;
-    save(); render();
-    document.getElementById('al-' + i)?.focus();
+    const t = e.target, f = t.dataset.chg && CHG[t.dataset.chg];
+    if (f && f(ctx, t) !== 'skip') { save(); render(); }
   });
 
   view.addEventListener('submit', async e => {
     e.preventDefault();
-    const form = e.target;
-    if (form.id === 'params') {
+    const form = e.target, fid = form.getAttribute('id');   // لا form.id: الحقل المخفي name="id" يحجبها في المتصفح
+    if (fid === 'params') {
       const fd = new FormData(form);
       for (const [k] of PINFO) {
         const v = Number(fd.get(k));
         if (Number.isFinite(v) && v >= 0) S.P[k] = k[0] === 'n' ? Math.max(1, Math.round(v)) : v;
       }
-      approved().forEach(s => LIVE.series[s] && evaluate(s));
-      save(); render();
+      approved().forEach(s => LIVE.series[s] && evaluate(s)); EV.length = 0;
+      save(); render(); refresh();
       return;
     }
+    const h = Object.prototype.hasOwnProperty.call(FORM, fid) ? FORM[fid] : null;
+    if (h) { if (await h(ctx, form, new FormData(form)) !== 'skip') { save(); render(); } return; }
     // لا نكرر الرمز، ولا نعيد عملة مستبعدة تلقائيًا؛ القرار يبقى لك.
-    const want = [...new Set(form.sym.value.toUpperCase().split(/[\s,،;]+/)
+    if (!form.elements.sym) return;
+    const want = [...new Set(form.elements.sym.value.toUpperCase().split(/[\s,،;]+/)
       .map(x => x.replace(/[^A-Z0-9]/g, '')).map(x => x.length > 4 && x.endsWith('USDT') ? x.slice(0, -4) : x).filter(Boolean))];
     if (!want.length) return;
     S.msg = 'جارٍ التحقق من Binance…';
@@ -206,11 +276,16 @@
     el.focus(); el.setSelectionRange(at, at);
   });
 
-  window.addEventListener('hashchange', () => { S.msg = ''; S.q = ''; render(); window.scrollTo(0, 0); });
+  window.addEventListener('hashchange', () => {
+    for (const k of VOLATILE) if (k !== 'tform') delete S[k];
+    if (location.hash !== '#trades') delete S.tform;
+    render(); window.scrollTo(0, 0);
+  });
   window.addEventListener('online', () => { header(); refresh(); });
   window.addEventListener('offline', header);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); poll(); } });
   setInterval(() => { if (!document.hidden) refresh(); }, 20e3);
+  setInterval(poll, 5e3);
   render();
   refresh();
 }

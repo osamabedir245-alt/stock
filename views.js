@@ -1,4 +1,4 @@
-// أدوات العرض المشتركة + صفحة الدورة اليومية (عرض تجريبي).
+// أدوات العرض المشتركة.
 const esc = v => String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const sym = s => `<span class="sym">${esc(s)}/USDT</span>`;
 const num = v => `<span class="n">${esc(v)}</span>`;
@@ -11,44 +11,23 @@ const LISTS = { approved: 'معتمدة', review: 'قيد المراجعة', exc
 const EXEC = { unknown: 'غير محدد', no: 'لم أدخل', yes: 'دخلت — مفتوحة', nodetail: 'دخلت ولم أسجل التفاصيل', closed: 'أغلقت' };
 const ORDER = { enter: 0, watch: 1, none: 2, na: 3 };
 
-// r.go: اسم الصفحة التي يفتحها الصف عند الضغط.
+// r.go: اسم الصفحة التي يفتحها الصف عند الضغط. r.cls: صنف إضافي للصف.
 function table(cls, head, rows, empty) {
   if (!rows.length) return empty ? `<p class="note">${empty}</p>` : '';
   return `<div class="box tw"><table class="${cls}"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r =>
-    `<tr${r.go ? ` data-go="${esc(r.go)}" tabindex="0"` : ''}>${r.cells.map((c, i) => `<td data-l="${head[i].replace(/<[^>]+>/g, '')}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    `<tr${r.go ? ` data-go="${esc(r.go)}" tabindex="0"` : ''}${r.cls ? ` class="${r.cls}"` : ''}>${r.cells.map((c, i) => `<td data-l="${head[i].replace(/<[^>]+>/g, '')}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 const bars = (rows, max, cls = '') => rows.map(([label, v]) =>
-  `<div class="hb"><span>${label}</span><div class="t"><i class="${cls}" style="width:${Math.round(v / max * 100)}%"></i></div>${num(v)}</div>`).join('');
+  `<div class="hb"><span>${label}</span><div class="t"><i class="${cls}" style="width:${max ? Math.round(v / max * 100) : 0}%"></i></div>${num(v)}</div>`).join('');
 
-// العرض التجريبي: عملات وهمية لها حالة قائمة خاصة بها، منفصلة عن قائمتك الحقيقية.
-const total = c => c.a?.scores ? c.a.scores.flat().reduce((x, y) => x + y, 0) : null;
-function decide(c) {
-  if (c.list !== 'approved' || !c.a || c.a.failed === 1) return 'na';
-  return c.a.failed === 0 ? 'enter' : c.a.verdict;
-}
-const analyzed = () => COINS.filter(c => c.a && c.list === 'approved')
-  .sort((a, b) => ORDER[decide(a)] - ORDER[decide(b)] || (total(b) ?? -1) - (total(a) ?? -1));
-const execOf = (S, s) => S.exec[s]?.at(-1)?.st ?? 'unknown';
-const score = c => { const t = total(c); return t == null ? '—' : `<div class="score">${num(t)}<div class="meter"><i style="width:${t}%"></i></div></div>`; };
-const day = back => { const d = new Date(); d.setDate(d.getDate() - back); return d.toLocaleDateString('ar-u-nu-latn', { day: 'numeric', month: 'long' }); };
-const split = () => {
-  const w = v => Math.round(v / (CYCLE.fresh + CYCLE.prev) * 100);
-  return `<div class="split" role="img" aria-label="${CYCLE.fresh} جديدة و${CYCLE.prev} سابقة">
-    <div class="a" style="width:${w(CYCLE.fresh)}%">${num(CYCLE.fresh)}&nbsp;جديدة</div><div class="b" style="width:${w(CYCLE.prev)}%">${num(CYCLE.prev)}&nbsp;سابقة</div></div>`;
-};
+// آخر وضع تنفيذ سجّله المستخدم لإشارة (المفتاح هو رقم الإشارة).
+const execOf = (S, id) => S.exec?.[id]?.at(-1)?.st ?? 'unknown';
+const when = t => t ? num(new Date(t).toLocaleString('ar-u-nu-latn', { dateStyle: 'short', timeStyle: 'short' })) : '—';
+const dur = ms => { const h = ms / 36e5; return num(h < 1 ? Math.max(1, Math.round(h * 60)) + ' د' : h < 48 ? h.toFixed(1) + ' س' : (h / 24).toFixed(1) + ' يوم'); };
+const pct = (v, d = 0) => v == null ? '—' : num((100 * v).toFixed(d) + '%');
+const f2 = (v, d = 2) => v == null || !Number.isFinite(v) ? '—' : num(v.toFixed(d));
+const rr = (v, d = 2) => v == null || !Number.isFinite(v) ? '—' : `<span class="n ${v > 0 ? 'up' : v < 0 ? 'dn' : ''}">${(v > 0 ? '+' : '') + v.toFixed(d)}R</span>`;
 
-const V = {
-  cycle() {
-    return `<h1>الدورة اليومية</h1>
-      <p class="lead">نافذة بحث متحركة وليست قائمة تداول: مرشحون جدد من «لم تُحلل» مع عملات سابقة ما زالت تستحق المتابعة. التوزيع الحالي نقطة بداية تجريبية.</p>
-      ${split()}
-      <div class="grid" style="margin-top:16px">
-        <div class="card"><h3>لماذا بقيت العملات السابقة</h3>${bars(CYCLE.prevWhy, CYCLE.prev)}</div>
-        <div class="card"><h3>لم تُحلل</h3><div class="fig">${num(CYCLE.queue)}</div>
-          <p class="muted">مرشحًا ينتظرون دورهم. إذا ضعفت نتائج الدورة يسحب النظام دفعة إضافية بقدر الحاجة فقط. السحب الإضافي اليوم: ${num(CYCLE.extra)}</p></div>
-        <div class="card"><h3>تم تحليلها</h3>${CYCLE.log.map((n, i) => kv(day(i), num(n) + ' عملة')).join('')}
-          <p class="muted">سجل تاريخي فقط؛ العملة لا تختفي من النظام.</p></div>
-      </div>
-      <p class="muted" style="margin-top:16px">نتائج Fast Scan الحقيقية لعملاتك في صفحة <a href="#home">المتابعة</a>.</p>`;
-  },
-};
+// سجلات الأحداث التي تُسجّلها الصفحات: click (data-act) وsubmit (id النموذج) وchange (data-chg). تُعالَج في main.js.
+const ACT = {}, FORM = {}, CHG = {};
+const V = {};

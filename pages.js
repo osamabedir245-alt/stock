@@ -1,86 +1,62 @@
-// صفحات التحليل وتفاصيل العملة والمضاربة والتنبيهات والإحصائيات والإعدادات.
+// صفحات التحليل العميق (وضع الظل): قائمة العملات المحللة، وتفاصيل الدرجة والبوابات والخطة لكل عملة.
+// كل الصيغ تجريبية (نسخة 0) ولم يثبت تاريخيًا أنها تتفوق على الدخول العشوائي. الدرجة لا تتجاوز البوابات، ولا تعني أمرًا بالشراء.
+const scoreCell = t => t == null ? '—' : `<div class="score">${num(Math.round(t))}<div class="meter"><i style="width:${Math.max(0, Math.min(100, t))}%"></i></div></div>`;
+const r1 = v => Math.round(v * 10) / 10;
+const SHADOW = `<p class="note"><b>تحليل تجريبي (نسخة 0).</b> مواصفات المشروع تصف العوامل ولا تعطي معادلات نهائية، فكل صيغة هنا افتراضية وتُعدَّل من <a href="#prefs">الإعدادات</a> ولم يثبت تاريخيًا أنها تتفوق على الدخول العشوائي. الإشارات تُسجَّل وتُتبع في الظل، وتنبيهاتها متوقفة افتراضيًا. اختبر ما يفعله على الماضي من <a href="#calib">المعايرة</a>، ولا تعتمد عليه وحده.</p>`;
+
 Object.assign(V, {
   analysis(S) {
-    const rows = analyzed(S).map(c => ({ go: 'coin-' + c.s.toLowerCase(), cells: [sym(c.s), st(decide(c, S)), score(c), esc(c.a.reason)] }));
+    const rows = Object.keys(LIVE.da || {}).filter(s => S.mine[s] === 'approved').map(s => ({ s, d: LIVE.da[s] }))
+      .sort((a, b) => ORDER[a.d.status] - ORDER[b.d.status] || (b.d.total ?? -1) - (a.d.total ?? -1));
+    const cnt = k => rows.filter(r => r.d.status === k).length, win = (S.win?.members || []).filter(m => S.mine[m.s] === 'approved').length;
+    const fav = Object.keys(S.fav || {}).filter(s => S.mine[s] === 'approved').length;
+    const table_ = table('stack', ['العملة', 'الحالة', 'الدرجة من 100', 'السيناريو', 'السبب أو الشرط الناقص'], rows.map(({ s, d }) => ({ go: 'coin-' + s.toLowerCase(),
+      cells: [sym(s), st(d.status), scoreCell(d.total), d.sc ? esc(DEEP.SCN[d.sc.k][1]) : '—', esc(d.status === 'watch' && d.cond ? d.cond : d.reason || '')] })),
+      LIVE.status === 'ok' ? 'لم يُحلَّل شيء بعد؛ يبدأ التحليل بعد وصول بيانات الأطر الثلاثة.' : 'يبدأ التحليل بعد وصول بيانات Binance. للبيانات الحية افتح النسخة المحلية من جهازك.');
     return `<h1>التحليل</h1>
-      <p class="lead">المسار: 4H ← 1H ← 15m ← الدرجة من 100 ← البوابات ← القرار. اضغط على عملة لرؤية التفاصيل.</p>
-      ${table('stack', ['العملة', 'الحالة', 'الدرجة من 100', 'السبب'], rows, 'لا توجد عملات معتمدة محللة حاليًا.')}`;
+      <p class="lead">المسار: 4H ← 1H ← 15m ← الدرجة من 100 ← البوابات الثماني ← القرار. اضغط على عملة لرؤية التفاصيل. التحليل لشراء Spot فقط.</p>${SHADOW}
+      <div class="slab strip"><div><div class="big">${num(cnt('enter'))}</div><p>اجتازت كل البوابات الآن، وليست توصية</p></div>
+        <div class="kvs">${kv('تحت المراقبة', num(cnt('watch')))}${kv('لا توجد صفقة', num(cnt('none')))}${kv('غير مؤهلة', num(cnt('na')))}${kv('عملات محللة', num(rows.length))}</div></div>
+      <p class="muted">يعمل على: نافذة اليوم (${num(win)}) + مفضلتك (${num(fav)}) + إشاراتك وصفقاتك المفتوحة. أضف أي عملة إلى المفضلة بنجمة ★ لتحليلها.</p>
+      ${table_}`;
   },
 
   coin(S, s) {
-    const c = COINS.find(x => x.s.toLowerCase() === s);
-    if (!c?.a) return `<a class="back" href="#analysis">→ كل التحليلات</a><h1>لا يوجد تحليل لهذه العملة</h1>`;
-    const k = decide(c, S), a = c.a, t = total(c);
-    const head = `<a class="back" href="#analysis">→ كل التحليلات</a>
-      <h1>${sym(c.s)}</h1><p>${st(k)}</p><p class="lead">${esc(a.reason)}</p>`;
-    if (c.list !== 'approved') return head + `<p class="note">العملة ليست في قائمتك المعتمدة الآن، لذلك لا تدخل التحليل.</p>`;
-    if (t == null) return head + `<p class="note">لا يصدر قرار حتى تعود البيانات صالحة. حالة البيانات: ${num(c.q)}</p>`;
-    const gates = GATES.map((g, i) => {
-      const n = i + 1, ok = !a.failed || n < a.failed, bad = n === a.failed;
-      return `<li class="${ok ? '' : bad ? 'bad' : 'skip'}"><b>${n}. ${g}</b>${ok ? '<span class="ok">اجتازت</span>' : bad ? st(k) : '<span class="muted">لم تُفحص</span>'}</li>`;
+    const back = '<a class="back" href="#analysis">→ كل التحليلات</a>', d = LIVE.da?.[s];
+    if (!S.mine[s]) return `${back}<h1>هذه العملة ليست في قوائمك</h1>`;
+    if (S.mine[s] !== 'approved') return `${back}<h1>${sym(s)}</h1><p class="note">العملة ليست في قائمتك المعتمدة الآن، لذلك لا تدخل التحليل.</p>`;
+    if (!d) return `${back}<h1>${sym(s)}</h1><p class="note">لا يوجد تحليل لهذه العملة الآن: التحليل العميق يعمل على نافذة اليوم والمفضلة وإشاراتك وصفقاتك المفتوحة. أضفها إلى المفضلة من <a href="#pair-${s.toLowerCase()}">صفحة العملة</a>.</p>`;
+    const head = `${back}<h1>${sym(s)} ${star(S, s)}</h1><p>${st(d.status)}</p><p class="lead">${esc(d.reason || '')}</p>`;
+    const log = (S.dlog || []).filter(e => e.s === s).slice(-20).reverse().map(e => ({ cells: [when(e.at), e.from ? STATUS[e.from] : 'أول تحليل', STATUS[e.to], e.gate ? num(e.gate) : '—', esc(e.why || '')] }));
+    const logT = `<h2>سجل هذه العملة</h2>${table('stack', ['الوقت', 'من', 'إلى', 'البوابة', 'السبب'], log, 'لا توجد انتقالات مسجلة بعد.')}`;
+    if (d.status === 'na' && d.total == null) return `${head}${SHADOW}<p class="note">لا يصدر قرار الآن. ${esc(d.reason || '')}</p>${logT}`;
+    const gates = DEEP.GATES.map((g, i) => {
+      const n = i + 1, bad = d.gate && n === d.gate, ok = !d.gate || n < d.gate;
+      return `<li class="${ok ? '' : bad ? 'bad' : 'skip'}"><b>${n}. ${g}</b>${ok ? '<span class="ok">اجتازت</span>' : bad ? st(d.status) : '<span class="muted">لم تُفحص</span>'}</li>`;
     }).join('');
-    const sections = SECTIONS.map((sec, i) => {
-      const got = a.scores[i].reduce((x, y) => x + y, 0);
-      return `<div class="card"><h3>${sec.name} · ${num(got + ' / 25')}</h3><div class="meter" style="margin-bottom:8px"><i style="width:${got * 4}%"></i></div>
-        ${sec.parts.map(([p, max], j) => kv(p, num(a.scores[i][j] + ' / ' + max))).join('')}</div>`;
-    }).join('');
-    const p = a.plan;
-    const plan = k === 'enter' && p ? `<h2>خطة الصفقة</h2><div class="grid">
-        <div class="card">${kv('منطقة الدخول', num(p.entry))}${kv('وقف الخسارة', num(p.sl))}${p.tp.map((x, i) => kv('الهدف ' + (i + 1), num(x))).join('')}</div>
-        <div class="card">${kv('المدة المتوقعة', p.dur)}${kv('شرط الإبطال', esc(p.inv))}${kv('نتيجة الإشارة', esc(a.outcome))}
-          <p class="muted" style="margin-top:8px">${p.tp.length < 3 ? 'لا يوجد هدف ثالث لأن المساحة المنطقية لا تكفي. ' : ''}الأهداف مبنية على البنية والمقاومة، لا على نسب ثابتة.</p></div></div>` : '';
-    const cond = k === 'watch' ? `<p class="note"><b>الشرط الناقص:</b> ${esc(a.cond)}. عند اكتماله يُعاد التحليل كاملًا وتُحدّث الأرقام، ولا تُستخدم الأرقام القديمة.</p>` : '';
-    return `${head}${cond}
+    const secs = DEEP.SEC.map(([name, key, max]) => { const x = key === 'q' ? d.q : d[key], v = x?.v ?? 0;
+      return `<div class="card"><h3>${name} · ${num(r1(v) + ' / ' + max)}</h3><div class="meter" style="margin-bottom:8px"><i style="width:${v / max * 100}%"></i></div>
+        ${(x?.parts || []).map(p => `<details><summary>${kv(p.name, num(r1(p.v) + ' / ' + p.max))}</summary><div class="sub">${p.items.map(([t, v2, m]) => kv(esc(t), num(r1(Number.isFinite(v2) ? Math.min(m, Math.max(0, v2)) : 0) + ' / ' + m))).join('')}</div></details>`).join('')}</div>`; }).join('');
+    const p = d.plan, sg = (S.sigs || []).find(x => x.s === s && x.st === 'active');
+    const plan = p && d.status === 'enter' ? `<h2>خطة الصفقة <span class="muted">· شراء Spot</span></h2><div class="grid">
+        <div class="card">${kv('منطقة الدخول', num(`${Number(p.zone[0].toPrecision(6))} – ${Number(p.zone[1].toPrecision(6))}`))}${kv('وقف الخسارة', price(p.sl))}${kv('مستوى الإبطال', price(p.inv))}
+          ${p.tp.map((x, i) => kv('الهدف ' + (i + 1), `${price(x)} <span class="muted">(${num('1:' + p.rr[i].toFixed(2))})</span>`)).join('')}</div>
+        <div class="card">${kv('المخاطرة', `${num(p.riskPct.toFixed(2) + '%')} <span class="muted">(${num(p.riskAtr.toFixed(1))}× ATR على 1H)</span>`)}${kv('العائد المركّب إلى المخاطرة', num('1:' + p.rrMix.toFixed(2)))}
+          ${kv('المدة المتوقعة للهدف الأول', num(p.dur[0] + ' س'))}${kv('السيناريو', esc(DEEP.SCN[d.sc.k][1]))}
+          <p class="muted" style="margin-top:8px">${p.tp.length < 3 ? 'لا يوجد هدف ثالث لأن المساحة المنطقية لا تكفي. ' : ''}${p.proj ? 'لا توجد مقاومة قريبة فأُسقطت الأهداف من حجم آخر موجة صاعدة. ' : 'الأهداف عند مقاومات فعلية من قمم 4H و1H و15m، لا نسب ثابتة. '}الوقف أسفل نقطة الإبطال بهامش 0.3×ATR، وإغلاق 15m تحتها يُنهي الإشارة.</p></div></div>
+        ${sg ? `<p class="note">لهذه العملة إشارة تجريبية نشطة منذ ${dur(Date.now() - sg.at)}: <a href="#trades">متابعتها وتسجيل وضع تنفيذك</a>.</p>` : ''}` : '';
+    const cond = d.status === 'watch' && d.cond ? `<p class="note"><b>الشرط الناقص:</b> ${esc(d.cond)}. عند اكتماله يُعاد التحليل كاملًا وتُحدّث الأرقام، ولا تُستخدم الأرقام القديمة.</p>` : '';
+    const lv = p && d.status === 'enter' ? [{ p: p.sl, t: 'SL', c: 'sl' }, ...p.tp.map((x, i) => ({ p: x, t: 'TP' + (i + 1), c: 'tp' })), { p: p.entry, t: 'دخول', c: 'en' }] : [];
+    const rows = LIVE.series[s]?.['15m']?.rows;
+    return `${head}${SHADOW}${cond}
       <div class="hero">
-        <div class="slab"><div><div class="big">${num(t)}</div><p>من 100 — تصف جودة التحليل ولا تأمر بالشراء</p></div>
-          <div>${kv('التشابه التاريخي', SIM[a.sim])}${kv('حالة السوق 4H', 'جانبي')}</div></div>
+        <div class="slab"><div><div class="big">${num(Math.round(d.total))}</div><p>من 100 — تصف جودة التحليل ولا تأمر بالشراء</p></div>
+          <div>${kv('اتجاه 4H', num(r1(d.s4.v) + ' / 25'))}${kv('تأكيد 1H', num(r1(d.s1.v) + ' / 25'))}${kv('توقيت 15m', num(r1(d.s15.v) + ' / 25'))}${kv('جودة الصفقة', num(r1(d.q.v) + ' / 25'))}${kv('حالة السوق', LIVE.mkt ? esc(MKT.LAB[S.ms?.st || LIVE.mkt.raw]) : '—')}</div></div>
         <div><h2 style="margin-top:0">البوابات</h2><ol class="steps">${gates}</ol></div>
       </div>
       ${plan}
-      <h2>تفصيل الدرجة</h2><div class="grid">${sections}</div>
-      <h2>سجل هذه العملة</h2><ol class="steps">${a.hist.map(([tm, x]) => `<li>${num(tm)}<b>${esc(x)}</b></li>`).join('')}</ol>`;
+      ${rows ? `<h2>الرسم (15m)</h2><div class="card">${CH.candles(rows, { n: 96, ema: [20, 50], lv, tf: '15m', name: s + '/USDT' })}</div>` : ''}
+      <h2>تفصيل الدرجة</h2><p class="muted">اضغط على أي بند لترى عوامله ودرجة كل عامل.</p><div class="grid">${secs}</div>
+      ${logT}`;
   },
-
-  trades(S) {
-    const active = analyzed(S).filter(c => decide(c, S) === 'enter').map(c => `<div class="card">
-        <h3>${sym(c.s)}</h3>${kv('الدخول', num(c.a.plan.entry))}${kv('وقف الخسارة', num(c.a.plan.sl))}${kv('نتيجة الإشارة', esc(c.a.outcome))}
-        <p class="muted" style="margin:12px 0 6px">وضع التنفيذ</p><div class="row">${Object.entries(EXEC).map(([k, v]) =>
-          `<button data-exec="${esc(c.s)}" data-st="${k}" aria-pressed="${k === execOf(S, c.s)}">${v}</button>`).join('')}</div></div>`).join('');
-    const log = Object.entries(S.exec).flatMap(([s, l]) => l.map(e => ({ s, ...e }))).sort((x, y) => y.at - x.at)
-      .map(e => ({ cells: [sym(e.s), EXEC[e.st], num(new Date(e.at).toLocaleString('ar-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' }))] }));
-    const past = PAST.map(x => ({ cells: [sym(x.s), EXEC[x.exec], `<span class="st ${x.good ? 'enter' : 'none'}">${esc(x.res)}</span>`] }));
-    return `<h1>الإشارات والصفقات الفعلية</h1>
-      <p class="lead">الإشارة ما قاله النظام، والصفقة الفعلية ما نفذته أنت على المنصة. التطبيق لا ينفذ أي أمر، ويتابع كل إشارة تلقائيًا حتى لو لم تدخلها.</p>
-      <h2>إشارات نشطة</h2>${active ? `<div class="grid">${active}</div>` : '<p class="note">لا توجد إشارات دخول نشطة الآن.</p>'}
-      <p class="muted" style="margin-top:10px">عدم التسجيل لا يعني أنك لم تدخل؛ تبقى الحالة «غير محدد» حتى تعدّلها. كل تعديل يُحفظ كحدث جديد ولا يمحو ما قبله.</p>
-      <h2>سجل تعديل الوضع</h2>${table('stack', ['العملة', 'الحالة', 'الوقت'], log, 'لم تسجل أي وضع تنفيذ بعد.')}
-      <h2>إشارات انتهت</h2>${table('stack', ['العملة', 'التنفيذ', 'نتيجة الإشارة'], past, '')}`;
-  },
-
-  alerts(S) {
-    const rows = ALERTS.filter(x => !S.off[x.k]).map(x => ({ go: COINS.find(c => c.s === x.s)?.a ? 'coin-' + x.s.toLowerCase() : null,
-      cells: [ALERT_TYPES[x.k], x.s ? sym(x.s) : 'السوق', esc(x.text), `<span class="muted">${x.time}</span>`] }));
-    return `<h1>التنبيهات</h1>
-      <p class="lead">الأولوية للصفقات المفتوحة، ثم إشارات الدخول الجديدة، ثم التغيرات الجوهرية. التغيرات الصغيرة لا تصنع تنبيهات متكررة.</p>
-      ${table('stack', ['النوع', 'العملة', 'التنبيه', 'الوقت'], rows, 'كل أنواع هذه التنبيهات متوقفة.')}
-      <h2>أنواع التنبيهات</h2>
-      <div class="card">${ALERT_TYPES.map((t, i) =>
-        `<label class="sw" for="al-${i}"><span>${t}</span><input type="checkbox" id="al-${i}" data-alert="${i}" ${S.off[i] ? '' : 'checked'}></label>`).join('')}</div>`;
-  },
-
-  stats() {
-    const T = STATS.trades;
-    return `<h1>الإحصائيات</h1>
-      <p class="lead">أداء الإشارات يشمل كل الإشارات، أما التداول الفعلي فيشمل ما دخلته فقط. العينة هنا صغيرة، فلا تُبنى عليها استنتاجات قوية.</p>
-      <div class="grid">
-        <div class="card"><h3>نتائج ${num(STATS.total)} إشارة</h3>${bars(STATS.signals, STATS.total)}</div>
-        <div class="card"><h3>حسب حالة السوق</h3>${STATS.byMarket.map(([m, n, ok]) =>
-          `<div class="hb"><span>${m}</span><div class="t"><i class="y" style="width:${Math.round(ok / n * 100)}%"></i></div>${num(ok + '/' + n)}</div>`).join('')}
-          <p class="muted">الأصفر: إشارات وصلت TP1 على الأقل.</p></div>
-        <div class="card"><h3>تداولك الفعلي</h3><div class="fig">${num(Math.round(T.win / T.n * 100) + '%')}</div>
-          <p class="muted">${num(T.win)} رابحة و${num(T.loss)} خاسرة من ${num(T.n)} صفقات. نسبة النجاح وحدها لا تكفي؛ يلزم صافي الربح وحجم الأرباح مقابل الخسائر.</p></div>
-      </div>
-      <p class="note" style="margin-top:16px">الإحصائيات لا تغير النظام تلقائيًا. ما تكشفه يتحول إلى اقتراح تجريبي يُختبر تاريخيًا قبل اعتماده.</p>`;
-  },
-
 });
