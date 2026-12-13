@@ -65,6 +65,7 @@ tr[data-coin]:hover{background:var(--soft)}
 .kv{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line);font-size:15px}
 .kv:last-child{border-bottom:0}
 .kv span{color:var(--slate)}
+.kv .tpok,.slab .kv .tpok{color:var(--g)}
 .fig{font-size:30px;font-weight:700;line-height:1.15}
 
 .steps{list-style:none;margin:0;padding:0;display:grid;gap:6px}

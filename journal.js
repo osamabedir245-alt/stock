@@ -179,7 +179,7 @@ Object.assign(V, {
       return `<div class="card"><h3>${sym(x.s)} ${x.weak ? '<span class="st watch">🟡 ضعف: تحت المراقبة وإعادة التقييم</span>' : '<span class="st enter">🟢 فعالة</span>'} ${x.late ? '<span class="st warn">تأخرت عن المدة المتوقعة</span>' : ''}</h3>
         ${x.weak ? `<p class="note" style="margin:0 0 8px">منذ ${dur(Date.now() - x.weak.at)}: ${esc(x.weak.why)}. الإشارة لا تنتهي بالوقت وحده، وتنتهي عند تحقق هدف أو وقف أو إبطال أو تغير هيكلي على 4H/1H.</p>` : ''}
         ${kv('دخول الإشارة', price(x.px))}${kv('السعر الآن', `${pxs(x.s)} ${d == null ? '' : signed(d, 2)}`)}${kv('وقف الخسارة', price(x.sl))}
-        ${x.tp.map((v, i) => kv(x.hi > i ? `<span class="up">الهدف ${i + 1}</span>` : 'الهدف ' + (i + 1), `${x.hi > i ? `<span class="up">${price(v)}</span>` : price(v)} ${x.hi > i ? '<span class="up">✓ تحقق على السوق</span>' : ''}${x.tpw?.[i] ? `<br><span class="muted">${esc(x.tpw[i])}</span>` : ''}`)).join('')}
+        ${x.tp.map((v, i) => kv(x.hi > i ? `<span class="tpok">الهدف ${i + 1}</span>` : 'الهدف ' + (i + 1), `${x.hi > i ? `<span class="tpok">${price(v)}</span>` : price(v)} ${x.hi > i ? '<span class="tpok">✓ تحقق على السوق</span>' : ''}${x.tpw?.[i] ? `<br><span class="muted">${esc(x.tpw[i])}</span>` : ''}`)).join('')}
         ${kv('الدرجة', num(x.total + ' / 100'))}${kv('المدة المتوقعة للهدف 1', num(x.dur[0] + ' س'))}${kv('منذ', dur(Date.now() - x.at))}
         <p class="muted" style="margin:8px 0 0">${esc(x.why)} · <a href="#coin-${x.s.toLowerCase()}">التفاصيل</a></p>
         <p class="muted" style="margin:10px 0 0">وضع التنفيذ (من تسجيلك أنت)</p>${execBtns(x)}
