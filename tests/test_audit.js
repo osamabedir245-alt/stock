@@ -510,6 +510,13 @@ console.log('--- صلاحية الإشارة: لا عمر ثابت، ضعف، و
   ok('الأصل لا يُعدَّل (لا يُكتب فوق التحليل الأصلي)', JSON.stringify(g0) === snap && g0.st === 'active');
   const e2 = DEEP.applyLife(mkSig({ hi: 1, r1: 1, tpAt: { 1: now - 3600e3 } }), R('none', 2, { price: 103 }), now);
   ok('بعد بلوغ الهدف الأول: تنتهي بنيويًا وتحتفظ بنتيجتها (+1R) لا بسعر الانتهاء', e2.sig.end.k === 'struct' && e2.sig.r1 === 1 && e2.sig.hi === 1);
+  // السعر اللحظي تحت الوقف (95) قبل اكتمال الشمعة: لا تتجاوز الخسارة −1R، وتُسجَّل «وقف» مع السعر المرصود
+  const b1 = DEEP.applyLife(mkSig(), R('none', 2, { price: 82.5 }), now).sig;
+  ok('تغير هيكلي والسعر تحت الوقف: النهاية وقف بـ−1R وسعر الوقف، لا −3.5R', b1.end.k === 'sl' && b1.r1 === -1 && b1.end.px === 95 && b1.end.seen === 82.5, JS(b1.end) + ' ' + b1.r1);
+  const b2 = DEEP.applyLife(mkSig(), R('none', 2, { price: 95 }), now).sig;
+  ok('السعر على الوقف تمامًا يُعد وقفًا', b2.end.k === 'sl' && b2.r1 === -1);
+  const b3 = DEEP.applyLife(mkSig({ hi: 1, r1: 1, tpAt: { 1: now - 3600e3 } }), R('none', 3, { price: 90 }), now).sig;
+  ok('بعد الهدف الأول ثم هبوط تحت الوقف: تبقى نتيجة أول حسم +1R', b3.end.k === 'sl' && b3.r1 === 1);
   const w1 = DEEP.applyLife(mkSig(), R('watch', 3), now), w2 = DEEP.applyLife(w1.sig, R('watch', 2), now + M);
   ok('الضعف: علم بالوقت والبوابة والسبب، حدث جديد مرة واحدة فقط', w1.sig.weak.gate === 3 && w1.lc.fresh === true && w2.sig.weak.at === now && w2.sig.weak.gate === 2 && w2.lc.fresh === false, JS({ a: w1.sig.weak, b: w2.sig.weak }));
   const ok1 = DEEP.applyLife(w2.sig, R('enter', 0), now + 2 * M);
@@ -804,6 +811,10 @@ console.log('--- استبدال الإشارة بفرصة جديدة بعد تغ
     // 7) الحسم بالشموع يسبق الاستبدال: وقف على الشمعة الأخيرة
     const hitSl = old({ px: last.c * 1.02, sl: (last.l + last.c) / 2, inv: (last.l + last.c) / 2 }), S7 = mkS(hitSl, { st: 'falling' }), ev7 = DEEP.run(S7, L(), ['XXX'], now);
     ok('لمس الوقف على شمعة مكتملة يحسم SL ولا يُحسب استبدالًا', S7.sigs[0].st === 'ended' && S7.sigs[0].end.k === 'sl' && !S7.sigs.some(x => x.end?.k === 'repl') && ev7.filter(e => e.k === 'end').every(e => e.why === 'sl'), JS(S7.sigs.map(x => [x.st, x.end?.k])));
+    // 7ب) السعر اللحظي تحت وقف القديمة داخل شمعة لم تكتمل: وقف بـ−1R لا استبدال، ولا إشارة جديدة
+    // الشموع حتى الأخيرة محسوبة سلفًا (tchk)، والسعر الحالي px0 تحت وقف القديمة: لا يحسمها التتبع، ويصلها قرار الاستبدال بسعر تحت وقفها.
+    const S10 = mkS(old({ tchk: last.ct, px: px0 * 1.02, sl: px0 * 1.001, inv: px0 * 0.5 }), { st: 'falling' }), ev10 = DEEP.run(S10, L(), ['XXX'], now);
+    ok('السعر اللحظي تحت الوقف عند الاستبدال: وقف −1R مع السعر المرصود، ولا جديدة', S10.sigs.length === 1 && S10.sigs[0].end?.k === 'sl' && S10.sigs[0].r1 === -1 && S10.sigs[0].end.seen < S10.sigs[0].sl && ev10.map(e => e.k + ':' + (e.why || '')).join() === 'end:sl', JS([S10.sigs.map(x => [x.st, x.end, x.r1]), ev10.map(e => e.k)]));
     // 8) عملة خارج المعتمدة أو بيانات معطلة: لا استبدال
     const S8 = mkS(old(), { st: 'falling' }); S8.mine.XXX = 'excluded';
     DEEP.run(S8, L(), ['XXX'], now);

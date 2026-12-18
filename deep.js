@@ -442,14 +442,20 @@ const DEEP = (() => {
     if (res.status === 'watch' && [2, 3].includes(res.gate)) return { act: 'weak', gate: res.gate, why: res.cond ? `${res.reason} — المطلوب: ${res.cond}` : res.reason };
     return { act: 'ok' };
   }
+  // إنهاء إشارة بقرار من التحليل (تغير هيكلي أو استبدال) بالسعر اللحظي. إن كان السعر قد بلغ وقف الخسارة (داخل شمعة لم تكتمل بعد فلم يحسمها التتبع)
+  // فالنهاية «وقف» بسعر الوقف كما يفعل التتبع، ويُحفظ السعر المرصود (seen) حتى لا يضيع أثر تجاوز الوقف؛ التنفيذ الحقيقي قد يكون أسوأ من −1R.
+  function close(sg, k, px, now, extra) {
+    const { weak, ...rest } = sg, risk = sg.px - sg.sl;
+    if (risk > 0 && px <= sg.sl) return { ...rest, st: 'ended', end: { k: 'sl', at: now, px: sg.sl, seen: px }, r1: rest.r1 ?? -1 };
+    return { ...rest, st: 'ended', end: { k, at: now, px, ...extra }, r1: rest.r1 ?? (risk > 0 ? (px - sg.px) / risk : null) };
+  }
   // يطبّق القرار على الإشارة ويعيدها جديدة (لا يعدّل الأصل). المركز الأصلي المسجل لا يُمس: يُضاف عليه علم الضعف أو نهاية.
   function applyLife(sg, res, now) {
     const lc = lifecycle(sg, res);
     if (!lc) return { sig: sg, lc: null };
     if (lc.act === 'ok') { if (!sg.weak) return { sig: sg, lc }; const { weak, ...rest } = sg; return { sig: rest, lc }; }
     if (lc.act === 'weak') return { sig: { ...sg, weak: { at: sg.weak?.at ?? now, gate: lc.gate, why: lc.why } }, lc: { ...lc, fresh: !sg.weak } };
-    const px = Number.isFinite(res.price) ? res.price : sg.px, { weak, ...rest } = sg, risk = sg.px - sg.sl;
-    return { sig: { ...rest, st: 'ended', end: { k: 'struct', at: now, px }, r1: rest.r1 ?? (risk > 0 ? (px - sg.px) / risk : null) }, lc };
+    return { sig: close(sg, 'struct', Number.isFinite(res.price) ? res.price : sg.px, now), lc };
   }
 
   // العملات التي يجب إعادة تحليلها الآن بحدث سعري (المواصفات d2 §22 «تغير هيكلي: إعادة التحليل الكامل»): مراقبة مشددة (صفقة مفتوحة، إشارة نشطة، مفضلة،
@@ -542,7 +548,7 @@ const DEEP = (() => {
       if (sg.st !== 'active' || S.mine[sg.s] !== 'approved') return sg;
       const { sig, lc } = applyLife(sg, LIVE.da?.[sg.s], now);
       if (!lc) return sg;
-      if (sig.st === 'ended') { stamp(sig); ev.push({ k: 'end', s: sg.s, sig: sg.id, why: 'struct', sigObj: sig }); }
+      if (sig.st === 'ended') { stamp(sig); ev.push({ k: 'end', s: sg.s, sig: sg.id, why: sig.end.k, sigObj: sig }); }
       else if (lc.act === 'weak' && lc.fresh && ['yes', 'nodetail'].includes(execOf(S, sg.id))) ev.push({ k: 'weak', s: sg.s, pos: 'sig', why: lc.why, status: 'watch', gate: lc.gate });
       return sig;
     });
@@ -555,9 +561,10 @@ const DEEP = (() => {
       if (!weak && !(old.mk && S.ms?.st && old.mk !== S.ms.st)) continue;
       const sg = signal(s, res, key, now, S.ms?.st);
       if (LIVE.ps) sg.ps = LIVE.ps;
-      const px = Number.isFinite(res.price) ? res.price : old.px, risk = old.px - old.sl, { weak: _w, ...rest } = old;
-      const ended = stamp({ ...rest, st: 'ended', end: { k: 'repl', at: now, px, nx: sg.id }, r1: rest.r1 ?? (risk > 0 ? (px - old.px) / risk : null) });
+      const ended = stamp(close(old, 'repl', Number.isFinite(res.price) ? res.price : old.px, now, { nx: sg.id }));
       S.sigs = S.sigs.map(x => x.id === old.id ? ended : x);
+      // السعر تحت وقف القديمة: انتهت بالوقف لا بالاستبدال، ولا تصدر جديدة الآن (تسري مهلة ما بعد الانتهاء كأي وقف).
+      if (ended.end.k === 'sl') { ev.push({ k: 'end', s, sig: old.id, why: 'sl', sigObj: ended }); continue; }
       S.sigs.push(sg);
       ev.push({ k: 'end', s, sig: old.id, why: 'repl', sigObj: ended });
       ev.push({ k: 'new', s, why: sg.why, sig: sg.id, status: 'enter' });

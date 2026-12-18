@@ -62,7 +62,7 @@ const BK = (() => {
         tpAt: Object.fromEntries(Object.entries(obj(g.tpAt)).filter(([k, v]) => /^[123]$/.test(k) && Number.isFinite(v))), late: !!g.late, amb: !!g.amb, ps: psid(g.ps) ?? undefined, gap: g.gap ? true : undefined };
       if (o.st === 'active' && g.weak && Number.isFinite(g.weak.at)) o.weak = { at: g.weak.at, gate: [2, 3].includes(g.weak.gate) ? g.weak.gate : 3, why: str(g.weak.why, 200) };
       if (!o.tp.length || !o.dur.length || o.rr.length !== o.tp.length) return null;
-      if (o.st === 'ended') { if (!g.end || !has(JR.END, g.end.k) || !Number.isFinite(g.end.at)) return null; o.end = { k: g.end.k, at: g.end.at, px: fn(g.end.px) ?? g.px, ps: psid(g.end.ps) ?? undefined, ...('mk' in g.end ? { mk: pick(g.end.mk, MST, null) } : {}), ...(g.end.k === 'repl' && SIGID.test(g.end.nx) ? { nx: g.end.nx } : {}) }; }
+      if (o.st === 'ended') { if (!g.end || !has(JR.END, g.end.k) || !Number.isFinite(g.end.at)) return null; o.end = { k: g.end.k, at: g.end.at, px: fn(g.end.px) ?? g.px, ps: psid(g.end.ps) ?? undefined, ...('mk' in g.end ? { mk: pick(g.end.mk, MST, null) } : {}), ...(g.end.k === 'repl' && SIGID.test(g.end.nx) ? { nx: g.end.nx } : {}), ...(Number.isFinite(g.end.seen) ? { seen: g.end.seen } : {}) }; }
       return o;
     },
     dlog: l => arr(l).slice(-800).filter(e => e && SYM.test(e.s) && Number.isFinite(e.at) && has(STATUS, e.to) && (e.from == null || has(STATUS, e.from))).map(e => ({ s: e.s, at: e.at, from: e.from ?? null, to: e.to, gate: fn(e.gate) ?? 0, why: str(e.why, 160), tot: fn(e.tot) ?? undefined, ps: psid(e.ps) ?? undefined, v: fn(e.v) ?? undefined, r: pick(e.r, ['close', 'event'], undefined), sm: pick(e.sm, ['up', 'down', 'mixed', 'na'], undefined) })),
@@ -102,7 +102,7 @@ const BK = (() => {
     },
     outcomes: o => o && typeof o.sig === 'string' && SIGID.test(o.sig) && SYM.test(o.s) && Number.isFinite(o.at) && has(JR.END, o.k)
       ? { sig: o.sig.slice(0, 60), s: o.s, at: o.at, k: o.k, px: fn(o.px), r1: fn(o.r1), mfe: fn(o.mfe) ?? 0, mae: fn(o.mae) ?? 0, hi: Math.min(3, Math.max(0, Math.round(fn(o.hi) ?? 0))),
-        tpAt: Object.fromEntries(Object.entries(obj(o.tpAt)).filter(([k, v]) => /^[123]$/.test(k) && Number.isFinite(v))), amb: !!o.amb, gap: !!o.gap, late: !!o.late, tchk: fn(o.tchk), rec: fn(o.rec) ?? o.at, ps: psid(o.ps), ...(o.mk !== undefined ? { mk: pick(o.mk, MST, null) } : {}), ...(o.k === 'repl' && SIGID.test(o.nx) ? { nx: o.nx } : {}) } : null,
+        tpAt: Object.fromEntries(Object.entries(obj(o.tpAt)).filter(([k, v]) => /^[123]$/.test(k) && Number.isFinite(v))), amb: !!o.amb, gap: !!o.gap, late: !!o.late, tchk: fn(o.tchk), rec: fn(o.rec) ?? o.at, ps: psid(o.ps), ...(o.mk !== undefined ? { mk: pick(o.mk, MST, null) } : {}), ...(o.k === 'repl' && SIGID.test(o.nx) ? { nx: o.nx } : {}), ...(Number.isFinite(o.seen) ? { seen: o.seen } : {}) } : null,
     cycles: c => {
       if (!c || !DAY.test(c.d)) return null;
       const o = { d: c.d, at: fn(c.at) ?? 0, fill: fn(c.fill) ?? 0, members: null, drop: null, ps: psid(c.ps) };

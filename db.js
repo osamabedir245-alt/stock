@@ -181,7 +181,7 @@ const DB = (() => {
   const ISSUE = ['id', 's', 'at', 'ref', 'px', 'sl', 'inv', 'tp', 'rr', 'rrMix', 'dur', 'total', 'sc', 'scen', 'why', 'ver', 'rp', 'mk', 'tpw'];
   const issue = g => ({ ...pick(g, ISSUE), ps: g.ps ?? null });
   const outcome = (g, now) => ({ sig: g.id, s: g.s, at: g.end.at, k: g.end.k, px: g.end.px ?? null, r1: g.r1 ?? null, mfe: g.mfe ?? 0, mae: g.mae ?? 0, hi: g.hi ?? 0,
-    tpAt: g.tpAt || {}, amb: !!g.amb, gap: !!g.gap, late: !!g.late, tchk: g.tchk ?? null, rec: now, ps: g.end.ps ?? null, ...('mk' in g.end ? { mk: g.end.mk ?? null } : {}), ...(g.end.nx ? { nx: g.end.nx } : {}) });
+    tpAt: g.tpAt || {}, amb: !!g.amb, gap: !!g.gap, late: !!g.late, tchk: g.tchk ?? null, rec: now, ps: g.end.ps ?? null, ...('mk' in g.end ? { mk: g.end.mk ?? null } : {}), ...(g.end.nx ? { nx: g.end.nx } : {}), ...(g.end.seen !== undefined ? { seen: g.end.seen } : {}) });
   const cycle = (w, pid) => ({ d: w.day, at: w.at ?? 0, fill: w.fill ?? 0, members: w.members.map(m => ({ s: m.s, t: m.t, r: m.r, st: m.st, it: m.it })),
     drop: (w.drop || []).map(d => ({ s: d.s, r: d.r })), auto: (w.auto || []).map(a => ({ at: a.at, n: a.n, good: a.good, before: a.before })), ps: pid });
 

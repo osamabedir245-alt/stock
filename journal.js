@@ -197,7 +197,7 @@ Object.assign(V, {
       `${Array.isArray(e.from) ? e.from.join(' · ') || '—' : esc(e.from ?? '—')} ← ${Array.isArray(e.to) ? e.to.join(' · ') || '—' : esc(e.to ?? '—')}`] }));
     const log = Object.entries(S.exec || {}).flatMap(([id, l]) => l.map(e => ({ id, ...e }))).sort((x, y) => y.at - x.at).slice(0, 20)
       .map(e => ({ cells: [sym(sigs.find(x => x.id === e.id)?.s || e.id.split('-')[0]), esc(EXEC[e.st] || e.st), when(e.at)] }));
-    const past = ended.map(x => ({ cells: [sym(x.s), when(x.at), EXEC[execOf(S, x.id)], `<span class="st ${x.hi >= 1 ? 'enter' : x.end.k === 'lost' || x.end.k === 'rm' ? 'na' : x.end.k === 'repl' ? 'watch' : 'none'}">${esc(JR.END[x.end.k])}${x.hi ? ` · بلغت TP${x.hi}` : ''}</span>`, x.r1 == null || x.end.k === 'lost' || x.end.k === 'rm' ? '—' : rr(x.r1),
+    const past = ended.map(x => ({ cells: [sym(x.s), when(x.at), EXEC[execOf(S, x.id)], `<span class="st ${x.hi >= 1 ? 'enter' : x.end.k === 'lost' || x.end.k === 'rm' ? 'na' : x.end.k === 'repl' ? 'watch' : 'none'}">${esc(JR.END[x.end.k])}${x.hi ? ` · بلغت TP${x.hi}` : ''}${x.end.seen < x.sl ? ` · السعر المرصود تجاوز الوقف (${price(x.end.seen)})` : ''}</span>`, x.r1 == null || x.end.k === 'lost' || x.end.k === 'rm' ? '—' : rr(x.r1),
       JR.tags(S, x).map(t => esc(JR.tagLabel(t))).join('، ') || '<span class="muted">—</span>'] }));
 
     const pre = S.tform ? JR.form(S) : S.tclose && trades.find(t => t.id === S.tclose) ? JR.closeForm(S, trades.find(t => t.id === S.tclose)) : S.tedit && trades.find(t => t.id === S.tedit) ? JR.editForm(S, trades.find(t => t.id === S.tedit)) : '';
